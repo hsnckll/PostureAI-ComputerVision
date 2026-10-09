@@ -1,0 +1,1 @@
+"""PostureAI masaüstü arayüzü."""
