@@ -1,25 +1,32 @@
 """Yan menü, başlık ve sayfalar arasındaki geçişi yöneten ana pencere."""
 
-from PyQt5.QtCore import QSize, Qt
+from PyQt5.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout,
                             QMainWindow, QMenu, QScrollArea, QShortcut,
                             QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from arayuz.bilesenler import Rozet, dugme, etiket, ikon
+from arayuz.bilesenler import Rozet, dugme, etiket, ikon, sayi_var
 from arayuz.sayfalar.asistan import YapayZekaSayfasi
 from arayuz.sayfalar.izleme import GenelBakisSayfasi, KalibrasyonSayfasi
 from arayuz.sayfalar.kayitlar import GecmisSayfasi, RaporlarSayfasi
-from veriler.ornek_veriler import OrnekVeriKaynagi
+from veriler.uygulama_verileri import UygulamaVerileri
 
 
 class AnaPencere(QMainWindow):
-    def __init__(self):
+    # İleride backend bu isteklere bağlanır; ekran işlem sonucunu veri kaynağından alır.
+    izleme_istegi = pyqtSignal(bool)
+    referans_istegi = pyqtSignal(str)
+    sohbet_istegi = pyqtSignal(int, str)
+    kayit_istegi = pyqtSignal(object, str)
+    rapor_istegi = pyqtSignal(str)
+
+    def __init__(self, veri_kaynagi=None):
         super().__init__()
         self.setWindowTitle("PostureAI — Duruş çalışma alanı")
         self.setWindowIcon(ikon("logo", "#159D91", 32))
         self.setMinimumSize(760, 420)
-        self.veri_kaynagi = OrnekVeriKaynagi()
+        self.veri_kaynagi = veri_kaynagi if veri_kaynagi is not None else UygulamaVerileri(self)
         self.sayfa_bilgileri = {
             "genel": ("Genel Bakış", "Duruşuna ayırdığın küçük bir an, gününe iyi bir başlangıç."),
             "gecmis": ("Geçmiş", "Gün içindeki değişimleri ve oturumlarını birlikte incele."),
@@ -31,6 +38,8 @@ class AnaPencere(QMainWindow):
         self.sayfa_indeksleri = {}
         self.dar_menu = None
         self._arayuzu_kur()
+        self.veri_kaynagi.veri_degisti.connect(self._veri_durumunu_guncelle)
+        self._veri_durumunu_guncelle("tum")
         self.sayfa_ac("genel")
         kullanilabilir_alan = QApplication.primaryScreen().availableGeometry()
         self.resize(min(1440, int(kullanilabilir_alan.width() * 0.93)),
@@ -58,11 +67,12 @@ class AnaPencere(QMainWindow):
         baslik_duzeni.addWidget(self.sayfa_basligi)
         baslik_duzeni.addWidget(self.sayfa_aciklamasi)
         ust_satir.addLayout(baslik_duzeni, 1)
-        ust_satir.addWidget(Rozet("●  Demo verileri", "sari"))
+        self.veri_durumu_rozeti = Rozet("Veri bekleniyor", "sari")
+        ust_satir.addWidget(self.veri_durumu_rozeti)
         self.bildirim_dugmesi = dugme("")
         self.bildirim_dugmesi.setObjectName("simgeDugmesi")
         self.bildirim_dugmesi.setIcon(ikon("bildirim"))
-        self.bildirim_dugmesi.setToolTip("Örnek bildirimleri göster")
+        self.bildirim_dugmesi.setToolTip("Uyarı kayıtlarını göster")
         self.bildirim_dugmesi.setAccessibleName("Bildirimler")
         self.bildirim_dugmesi.clicked.connect(self._bildirimleri_goster)
         ust_satir.addSpacing(6)
@@ -87,6 +97,11 @@ class AnaPencere(QMainWindow):
                 gorunum.setWidget(sayfa)
             self.sayfa_indeksleri[anahtar] = self.sayfa_yigini.addWidget(gorunum)
         self.sayfalar["genel"].sayfa_istegi.connect(self.sayfa_ac)
+        self.sayfalar["genel"].izleme_istegi.connect(self.izleme_istegi.emit)
+        self.sayfalar["kalibrasyon"].referans_istegi.connect(self.referans_istegi.emit)
+        self.sayfalar["yapay_zeka"].soru_istegi.connect(self.sohbet_istegi.emit)
+        self.sayfalar["gecmis"].kayit_istegi.connect(self.kayit_istegi.emit)
+        self.sayfalar["raporlar"].rapor_istegi.connect(self.rapor_istegi.emit)
         self.sag_duzen.addWidget(self.sayfa_yigini, 1)
         self.alt_bilgi = QWidget()
         alt_satir = QHBoxLayout(self.alt_bilgi)
@@ -142,7 +157,7 @@ class AnaPencere(QMainWindow):
         alt_duzen.addWidget(etiket("Günün içindeki duruşunu birlikte keşfedelim.", "kucuk"))
         self.menu_duzeni.addWidget(self.menu_alt_karti)
         self.menu_duzeni.addSpacing(12)
-        self.surum_etiketi = etiket("Masaüstü demo  ·  v0.1", "kucuk", False)
+        self.surum_etiketi = etiket("Masaüstü uygulaması  ·  v0.2", "kucuk", False)
         self.menu_duzeni.addWidget(self.surum_etiketi)
         return self.yan_menu
 
@@ -157,9 +172,25 @@ class AnaPencere(QMainWindow):
     def _bildirimleri_goster(self):
         menu = QMenu(self)
         menu.setStyleSheet("QMenu { background: white; border: 1px solid #DDE6E9; padding: 8px; } QMenu::item { padding: 10px 18px; } QMenu::item:selected { background: #E7F5F1; }")
-        menu.addAction("Bugün 3 örnek uyarı kaydı · Geçmişi aç", lambda: self.sayfa_ac("gecmis"))
+        durum, _ = self.veri_kaynagi.durum_al("ozet")
+        sayi = self.veri_kaynagi.ozet_al()["uyari_sayisi"]
+        if durum == "hazir" and sayi_var(sayi):
+            menu.addAction(f"Bugün {sayi:g} uyarı · Geçmişi aç", lambda: self.sayfa_ac("gecmis"))
+        else:
+            menu.addAction("Henüz uyarı bilgisi gelmedi").setEnabled(False)
         menu.addAction("Kamera düzenini incele", lambda: self.sayfa_ac("kalibrasyon"))
         menu.exec_(self.bildirim_dugmesi.mapToGlobal(self.bildirim_dugmesi.rect().bottomLeft()))
+
+    @pyqtSlot(str)
+    def _veri_durumunu_guncelle(self, kanal):
+        if kanal not in ("ozet", "tum"):
+            return
+        durum, aciklama = self.veri_kaynagi.durum_al("ozet")
+        aktif = self.veri_kaynagi.ozet_al()["izleme_aktif"]
+        metin = {"veri_yok": "Veri bekleniyor", "yukleniyor": "Veriler yükleniyor",
+                 "hata": "Veri kaynağı hatası", "hazir": "İzleme aktif" if aktif else "Veriler güncel"}
+        self.veri_durumu_rozeti.setText(metin[durum])
+        self.veri_durumu_rozeti.setToolTip(aciklama)
 
     def resizeEvent(self, olay):
         super().resizeEvent(olay)

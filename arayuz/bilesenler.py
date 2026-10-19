@@ -8,6 +8,27 @@ from PyQt5.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QLabel, QPushButto
                             QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 
+def sayi_var(deger):
+    return isinstance(deger, (int, float)) and not isinstance(deger, bool) and math.isfinite(deger)
+
+
+def deger_yazisi(deger, son_ek="", ondalik=None):
+    """Boş değeri sıfıra dönüştürmez; gerçek 0 değerini ise gösterir."""
+    if deger is None or (isinstance(deger, (int, float)) and not sayi_var(deger)):
+        return "—"
+    metin = f"{deger:.{ondalik}f}" if ondalik is not None and sayi_var(deger) else str(deger)
+    return metin + son_ek
+
+
+def sure_yazisi(saniye):
+    if not sayi_var(saniye) or saniye < 0:
+        return "—"
+    saniye = int(saniye)
+    saat, kalan = divmod(saniye, 3600)
+    dakika, saniye = divmod(kalan, 60)
+    return f"{saat} sa {dakika} dk" if saat else f"{dakika} dk {saniye} sn"
+
+
 def etiket(metin, rol="govde", kaydir=True):
     sonuc = QLabel(str(metin))
     sonuc.setObjectName(rol)
@@ -123,14 +144,14 @@ class EsnekSatir(QWidget):
 
 
 class SkorHalkasi(QWidget):
-    def __init__(self, deger=84):
+    def __init__(self, deger=None):
         super().__init__()
         self.deger = deger
         self.setMinimumSize(120, 120)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
     def deger_ayarla(self, deger):
-        self.deger = max(0, min(100, deger))
+        self.deger = max(0, min(100, deger)) if sayi_var(deger) else None
         self.update()
 
     def sizeHint(self):
@@ -144,13 +165,14 @@ class SkorHalkasi(QWidget):
         p.setPen(QPen(QColor("#E8F1F1"), 10, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(alan, 90 * 16, -360 * 16)
         p.setPen(QPen(QColor("#159D91"), 10, Qt.SolidLine, Qt.RoundCap))
-        p.drawArc(alan, 90 * 16, -int(360 * 16 * self.deger / 100))
+        if sayi_var(self.deger):
+            p.drawArc(alan, 90 * 16, -int(360 * 16 * self.deger / 100))
         p.setPen(QColor("#172F3C"))
         p.setFont(QFont("Segoe UI", 26, QFont.DemiBold))
-        p.drawText(alan.adjusted(0, -8, 0, -8), Qt.AlignCenter, f"%{self.deger}")
+        p.drawText(alan.adjusted(0, -8, 0, -8), Qt.AlignCenter, deger_yazisi(self.deger, "%"))
         p.setPen(QColor("#748590"))
         p.setFont(QFont("Segoe UI", 9))
-        p.drawText(alan.adjusted(0, 50, 0, 0), Qt.AlignCenter, "örnek oran")
+        p.drawText(alan.adjusted(0, 50, 0, 0), Qt.AlignCenter, "referansa yakın süre")
 
 
 class CizgiGrafik(QWidget):
@@ -178,7 +200,7 @@ class CizgiGrafik(QWidget):
         alan = self._alan()
         if not self.noktalar:
             p.setPen(QColor("#748590"))
-            p.drawText(self.rect(), Qt.AlignCenter, "Bu tarihte örnek kayıt bulunmuyor.")
+            p.drawText(self.rect(), Qt.AlignCenter, "Bu tarih için ölçüm kaydı bulunamadı.")
             return
         degerler = [nokta[1] for nokta in self.noktalar]
         alt = math.floor(min(degerler) - 2)

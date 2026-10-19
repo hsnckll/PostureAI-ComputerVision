@@ -1,8 +1,8 @@
-"""Örnek kayıtlara dayanan sohbet ekranı; gerçek API bağlantısı içermez."""
+"""Sohbet isteğini backend'e iletir; yalnız gelen gerçek yanıtları gösterir."""
 
 import math
 
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QTextOption
 from PyQt5.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea,
@@ -41,14 +41,12 @@ class BalonMetni(QTextEdit):
 
 
 class YapayZekaSayfasi(QWidget):
+    soru_istegi = pyqtSignal(int, str)
+
     def __init__(self, veri_kaynagi, parent=None):
         super().__init__(parent)
         self.veri_kaynagi = veri_kaynagi
-        self.bekleyen_soru = None
         self.oneri_sutun_sayisi = 0
-        self.yanit_zamanlayicisi = QTimer(self)
-        self.yanit_zamanlayicisi.setSingleShot(True)
-        self.yanit_zamanlayicisi.timeout.connect(self._yaniti_goster)
 
         ana_duzen = QVBoxLayout(self)
         ana_duzen.setContentsMargins(0, 0, 0, 0)
@@ -59,9 +57,10 @@ class YapayZekaSayfasi(QWidget):
         tanitim = QVBoxLayout()
         tanitim.setSpacing(5)
         tanitim.addWidget(etiket("Duruş günlüğünü birlikte inceleyelim", "alt_baslik"))
-        tanitim.addWidget(etiket("Örnek kayıtlarını sor, değişimleri keşfet.", "ikincil"))
+        tanitim.addWidget(etiket("Duruş kayıtlarını sor, değişimleri keşfet.", "ikincil"))
         baslik_satiri.addLayout(tanitim, 1)
-        baslik_satiri.addWidget(Rozet("Demo asistan"))
+        self.baglanti_rozeti = Rozet("Bağlantı bekleniyor", "gri")
+        baslik_satiri.addWidget(self.baglanti_rozeti)
         ana_duzen.addWidget(self.tanitim_alani)
 
         self.oneri_alani = QWidget()
@@ -102,9 +101,12 @@ class YapayZekaSayfasi(QWidget):
         self.mesaj_duzeni.setSpacing(14)
         self.mesaj_duzeni.addStretch()
         self.mesaj_kaydirma_alani.setWidget(mesaj_kapsayicisi)
+        # Yeni mesajın boyutu hesaplanınca da son mesaja kaydır.
+        self.mesaj_kaydirma_alani.verticalScrollBar().rangeChanged.connect(
+            lambda _alt, _ust: self._en_alta_kaydir())
         sohbet_karti.icerik.addWidget(self.mesaj_kaydirma_alani, 1)
 
-        self.yanit_durumu_etiketi = etiket("Örnek veriler kullanılır · Yapay zekâ bağlantısı henüz etkin değil.", "kucuk")
+        self.yanit_durumu_etiketi = etiket("Yapay zekâ bağlantısı henüz kurulmadı.", "kucuk")
         sohbet_karti.icerik.addWidget(self.yanit_durumu_etiketi)
         mesaj_yazma_satiri = QHBoxLayout()
         mesaj_yazma_satiri.setSpacing(10)
@@ -121,7 +123,8 @@ class YapayZekaSayfasi(QWidget):
         mesaj_yazma_satiri.addWidget(self.gonder_dugmesi)
         sohbet_karti.icerik.addLayout(mesaj_yazma_satiri)
         ana_duzen.addWidget(sohbet_karti, 1)
-        self._karsilama_ekle()
+        self.veri_kaynagi.veri_degisti.connect(self.verileri_guncelle)
+        self.verileri_guncelle()
 
     def _mesaj_ekle(self, metin, kullanici=False):
         satir = QWidget()
@@ -135,7 +138,7 @@ class YapayZekaSayfasi(QWidget):
         balon_duzeni = QVBoxLayout(balon)
         balon_duzeni.setContentsMargins(16, 12, 16, 12)
         balon_duzeni.setSpacing(6)
-        balon_duzeni.addWidget(etiket("SEN" if kullanici else "POSTUREAI · DEMO", "kucuk"))
+        balon_duzeni.addWidget(etiket("SEN" if kullanici else "POSTUREAI", "kucuk"))
         balon_duzeni.addWidget(BalonMetni(metin))
         if kullanici:
             satir_duzeni.addStretch(1)
@@ -146,44 +149,57 @@ class YapayZekaSayfasi(QWidget):
         QTimer.singleShot(0, self._en_alta_kaydir)
 
     def _karsilama_ekle(self):
-        self._mesaj_ekle("Merhaba! Bugünün kayıtlarını, haftalık raporunu veya uyarı kuralını sorabilirsin. Şimdilik uygulamadaki örnek verilerle hazırlanmış yanıtlar gösteriyorum.")
+        self._mesaj_ekle("Henüz sohbet yok. Yapay zekâ bağlantısı kurulduğunda duruş kayıtların hakkında soru sorabilirsin.")
 
     def _oneriyi_gonder(self, soru):
-        if self.bekleyen_soru is None:
+        if not self.veri_kaynagi.sohbet_bekleniyor:
             self.mesaj_girisi.setText(soru)
             self._soru_gonder()
 
     def _soru_gonder(self):
         soru = self.mesaj_girisi.text().strip()
-        if not soru or self.bekleyen_soru is not None:
+        if not soru or self.veri_kaynagi.sohbet_bekleniyor or not self.veri_kaynagi.baglantilar["asistan"]:
             return
-        self.bekleyen_soru = soru
-        self._mesaj_ekle(soru, kullanici=True)
         self.mesaj_girisi.clear()
-        self.gonder_dugmesi.setEnabled(False)
-        self.yanit_durumu_etiketi.setText("Örnek kayıtlar inceleniyor…")
-        self.yanit_zamanlayicisi.start(350)
-
-    def _yaniti_goster(self):
-        if self.bekleyen_soru is None:
-            return
-        self._mesaj_ekle(self.veri_kaynagi.sohbet_yaniti(self.bekleyen_soru))
-        self.bekleyen_soru = None
-        self.gonder_dugmesi.setEnabled(True)
-        self.yanit_durumu_etiketi.setText("Örnek veriler kullanılır · Yapay zekâ bağlantısı henüz etkin değil.")
-        self.mesaj_girisi.setFocus()
+        istek_no = self.veri_kaynagi.sohbet_sorusunu_ekle(soru)
+        self.soru_istegi.emit(istek_no, soru)
 
     def _gecmisi_temizle(self):
-        # Bekleyen demo yanıtı temizlenmiş sohbete sonradan eklenmez.
-        self.yanit_zamanlayicisi.stop()
-        self.bekleyen_soru = None
+        self.veri_kaynagi.sohbeti_temizle()
+
+    @pyqtSlot(str)
+    def verileri_guncelle(self, kanal="tum"):
+        if kanal not in ("sohbet", "baglanti", "tum"):
+            return
+        # Ekranı merkezi mesaj listesiyle eşleştir; uydurma yanıt üretme.
+        if kanal in ("sohbet", "tum"):
+            self._mesajlari_goster()
+        bagli = self.veri_kaynagi.baglantilar["asistan"]
+        bekliyor = self.veri_kaynagi.sohbet_bekleniyor
+        self.gonder_dugmesi.setEnabled(bagli and not bekliyor)
+        self.mesaj_girisi.setEnabled(bagli and not bekliyor)
+        self.baglanti_rozeti.setText("Asistan bağlı" if bagli else "Bağlantı bekleniyor")
+        for oneri in self.oneri_dugmeleri:
+            oneri.setEnabled(bagli and not bekliyor)
+        durum, aciklama = self.veri_kaynagi.durum_al("sohbet")
+        if not bagli:
+            metin = "Yapay zekâ bağlantısı henüz kurulmadı."
+        elif durum == "hata":
+            metin = "Yanıt alınamadı: " + aciklama
+        else:
+            metin = "Yanıt bekleniyor…" if bekliyor else "Sorunu yazabilirsin."
+        self.yanit_durumu_etiketi.setText(metin)
+
+    def _mesajlari_goster(self):
         while self.mesaj_duzeni.count() > 1:
             oge = self.mesaj_duzeni.takeAt(0)
             oge.widget().deleteLater()
-        self.gonder_dugmesi.setEnabled(True)
-        self.mesaj_girisi.clear()
-        self.yanit_durumu_etiketi.setText("Örnek veriler kullanılır · Yapay zekâ bağlantısı henüz etkin değil.")
-        self._karsilama_ekle()
+        mesajlar = self.veri_kaynagi.mesajlari_al()
+        if mesajlar:
+            for rol, metin in mesajlar:
+                self._mesaj_ekle(metin, kullanici=rol == "kullanici")
+        else:
+            self._karsilama_ekle()
 
     def _en_alta_kaydir(self):
         kaydirma_cubugu = self.mesaj_kaydirma_alani.verticalScrollBar()

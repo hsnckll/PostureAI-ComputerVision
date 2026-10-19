@@ -1,16 +1,29 @@
-# This is a sample Python script.
+"""PostureAI'ı başlatır. Çalıştırma: Python 3.12 ile `python main.py`."""
 
-# Press Shift+F10 to execute it or replace it with your code.
-# Press Double Shift to search everywhere for classes, files, tool windows, actions, and settings.
+import sys
+
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QFont
+from PyQt5.QtWidgets import QApplication
+
+from arayuz.ana_pencere import AnaPencere
+from arayuz.tema import STIL
 
 
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press Ctrl+F8 to toggle the breakpoint.
+def main():
+    # Windows'un %125 / %150 ekran ölçeklerini Qt'ye bırakıyoruz.
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
+    uygulama = QApplication(sys.argv)
+    uygulama.setApplicationName("PostureAI")
+    uygulama.setOrganizationName("PostureAI")
+    uygulama.setStyle("Fusion")
+    uygulama.setFont(QFont("Segoe UI", 10))
+    uygulama.setStyleSheet(STIL)
+    pencere = AnaPencere()
+    pencere.show()
+    sys.exit(uygulama.exec_())
 
 
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
-
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+if __name__ == "__main__":
+    main()

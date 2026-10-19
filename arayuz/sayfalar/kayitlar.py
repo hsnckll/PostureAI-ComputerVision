@@ -3,7 +3,7 @@
 from html import escape
 from pathlib import Path
 
-from PyQt5.QtCore import QDate, QLocale, Qt
+from PyQt5.QtCore import QDate, QLocale, Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QFont, QTextDocument
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import (
@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
 
 from arayuz.bilesenler import (
     CizgiGrafik, CubukGrafik, EsnekSatir, Kart, Rozet, UyarlanirIzgara,
-    dugme, etiket,
+    dugme, etiket, deger_yazisi, sure_yazisi, sayi_var,
 )
 
 
@@ -29,6 +29,8 @@ def ozet_karti(baslik, aciklama):
 
 
 class GecmisSayfasi(QWidget):
+    kayit_istegi = pyqtSignal(object, str)
+
     def __init__(self, veri_kaynagi, parent=None):
         super().__init__(parent)
         self.veri_kaynagi = veri_kaynagi
@@ -39,20 +41,21 @@ class GecmisSayfasi(QWidget):
         secimler = Kart()
         secimler.icerik.addWidget(etiket("Günün duruş kaydı", "alt_baslik"))
         secimler.icerik.addWidget(etiket(
-            "Bir gün ve ölçüm seçerek örnek kayıtları incele.", "ikincil"))
+            "Bir gün ve ölçüm seçerek kayıtları incele.", "ikincil"))
+        self.veri_durumu_etiketi = etiket("Henüz kayıt gelmedi.", "kucuk")
+        secimler.icerik.addWidget(self.veri_durumu_etiketi)
         secim_satiri = QHBoxLayout()
         self.tarih_secimi = QDateEdit()
         self.tarih_secimi.setCalendarPopup(True)
         self.tarih_secimi.setLocale(QLocale(QLocale.Turkish, QLocale.Turkey))
         self.tarih_secimi.setDisplayFormat("dd MMMM yyyy")
         self.tarih_secimi.setAccessibleName("Kayıt tarihi")
-        self.tarih_secimi.setToolTip("Örnek kayıtlar 3–9 Ekim 2026 tarihleri arasındadır.")
-        referans = veri_kaynagi.referans_tarihi
-        self.tarih_secimi.setDate(QDate(referans.year, referans.month, referans.day))
+        self.tarih_secimi.setToolTip("Kayıtlarını incelemek istediğin günü seç.")
+        self.tarih_secimi.setDate(QDate.currentDate())
         self.olcum_secimi = QComboBox()
         self.olcum_secimi.setAccessibleName("Grafikte gösterilecek ölçüm")
-        for ad, anahtar in [("Boyun açısı", "boyun"),
-                            ("Gövde eğimi", "govde"), ("Omuz farkı", "omuz")]:
+        for ad, anahtar in [("Baş–gövde açısı", "bas_govde_acisi"),
+                            ("Gövde yönü sapması", "govde_yonu_sapmasi"), ("Omuz farkı", "omuz_farki")]:
             self.olcum_secimi.addItem(ad, anahtar)
         secim_satiri.addWidget(self.tarih_secimi)
         secim_satiri.addWidget(self.olcum_secimi)
@@ -61,11 +64,11 @@ class GecmisSayfasi(QWidget):
         duzen.addWidget(secimler)
 
         ortalama_karti, self.ortalama_etiketi = ozet_karti(
-            "Seçilen ölçümün ortalaması", "Grafikteki örnek noktaların ortalaması")
+            "Seçilen ölçümün ortalaması", "Seçilen günün ölçüm kayıtlarından")
         uyari_karti, self.uyari_etiketi = ozet_karti(
             "Uyarı kaydı", "Seçilen günün oturumlarındaki toplam")
         oturum_karti, self.oturum_etiketi = ozet_karti(
-            "Oturum sayısı", "Seçilen güne ait örnek oturumlar")
+            "Oturum sayısı", "Seçilen güne ait oturumlar")
         duzen.addWidget(UyarlanirIzgara(
             [ortalama_karti, uyari_karti, oturum_karti], en_fazla_sutun=3))
 
@@ -73,11 +76,11 @@ class GecmisSayfasi(QWidget):
         self.grafik_basligi = etiket("", "alt_baslik")
         grafik_karti.icerik.addWidget(self.grafik_basligi)
         grafik_karti.icerik.addWidget(etiket(
-            "15 dakika aralıklarla oluşturulmuş örnek ölçüm serisi.", "ikincil"))
+            "Seçilen güne ait ölçümlerin zaman içindeki değişimi.", "ikincil"))
         self.cizgi_grafik = CizgiGrafik()
         grafik_karti.icerik.addWidget(self.cizgi_grafik, 1)
         self.bos_kayit_etiketi = etiket(
-            "Bu tarih için kayıt bulunamadı. 3–9 Ekim 2026 arasındaki bir günü seçebilirsin.",
+            "Bu tarih için ölçüm kaydı bulunamadı.",
             "ikincil")
         self.bos_kayit_etiketi.setAlignment(Qt.AlignCenter)
         self.bos_kayit_etiketi.setContentsMargins(12, 28, 12, 28)
@@ -104,26 +107,43 @@ class GecmisSayfasi(QWidget):
         self.bos_oturum_etiketi = etiket("Bu tarihte gösterilecek oturum yok.", "ikincil")
         oturumlar_karti.icerik.addWidget(self.bos_oturum_etiketi)
         duzen.addWidget(oturumlar_karti)
-        self.tarih_secimi.dateChanged.connect(self.kayitlari_guncelle)
-        self.olcum_secimi.currentIndexChanged.connect(self.kayitlari_guncelle)
+        self.tarih_secimi.dateChanged.connect(self._secim_degisti)
+        self.olcum_secimi.currentIndexChanged.connect(self._secim_degisti)
+        self.veri_kaynagi.veri_degisti.connect(self._veri_degisti)
         self.kayitlari_guncelle()
 
-    def kayitlari_guncelle(self, *_):
+    def _secim_degisti(self, *_):
+        self.kayitlari_guncelle()
+        self.kayit_istegi.emit(self.tarih_secimi.date().toPyDate(), self.olcum_secimi.currentData())
+
+    @pyqtSlot(str)
+    def _veri_degisti(self, kanal):
+        if kanal in ("gecmis", "tum"):
+            self.kayitlari_guncelle()
+
+    def kayitlari_guncelle(self):
         tarih = self.tarih_secimi.date().toPyDate()
-        noktalar = self.veri_kaynagi.gecmis_al(tarih, self.olcum_secimi.currentData())
-        oturumlar = self.veri_kaynagi.oturumlari_al(tarih)
+        durum, aciklama = self.veri_kaynagi.durum_al("gecmis", (tarih, self.olcum_secimi.currentData()))
+        noktalar = self.veri_kaynagi.gecmis_al(tarih, self.olcum_secimi.currentData()) if durum == "hazir" else []
+        oturumlar = self.veri_kaynagi.oturumlari_al(tarih) if durum == "hazir" else []
+        mesaj = {"veri_yok": "Henüz kayıt gelmedi.", "yukleniyor": "Kayıtlar yükleniyor…",
+                 "hata": "Kayıtlar alınamadı.", "hazir": "Seçilen günün kayıtları gösteriliyor." if noktalar or oturumlar else "Bu tarih için kayıt bulunamadı."}[durum]
+        self.veri_durumu_etiketi.setText(aciklama or mesaj)
+        self.bos_kayit_etiketi.setText((aciklama or mesaj) if durum != "hazir" else "Bu tarih için ölçüm kaydı bulunamadı.")
         self.grafik_basligi.setText(f"{self.olcum_secimi.currentText()} · gün içindeki değişim")
         self.cizgi_grafik.veri_ayarla(noktalar, birim="°")
         self.cizgi_grafik.setVisible(bool(noktalar))
         self.bos_kayit_etiketi.setVisible(not noktalar)
         ortalama = sum(deger for _, deger in noktalar) / len(noktalar) if noktalar else None
         self.ortalama_etiketi.setText(f"{ortalama:.1f}°" if ortalama is not None else "—")
-        self.uyari_etiketi.setText(str(sum(o["uyari"] for o in oturumlar)) if oturumlar else "—")
-        self.oturum_etiketi.setText(str(len(oturumlar)) if oturumlar else "—")
+        uyari_degerleri = [o.get("uyari") for o in oturumlar]
+        uyari_toplami = sum(uyari_degerleri) if oturumlar and all(sayi_var(s) for s in uyari_degerleri) else None
+        self.uyari_etiketi.setText(deger_yazisi(uyari_toplami))
+        self.oturum_etiketi.setText(str(len(oturumlar)) if durum == "hazir" else "—")
         self.oturum_tablosu.setRowCount(len(oturumlar))
         for satir, oturum in enumerate(oturumlar):
             for sutun, anahtar in enumerate(["saat", "sure", "oran", "uyari"]):
-                hucre = QTableWidgetItem(str(oturum[anahtar]))
+                hucre = QTableWidgetItem(deger_yazisi(oturum.get(anahtar)))
                 hucre.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
                 self.oturum_tablosu.setItem(satir, sutun, hucre)
         self.oturum_tablosu.setVisible(bool(oturumlar))
@@ -131,6 +151,8 @@ class GecmisSayfasi(QWidget):
 
 
 class RaporlarSayfasi(QWidget):
+    rapor_istegi = pyqtSignal(str)
+
     def __init__(self, veri_kaynagi, parent=None):
         super().__init__(parent)
         self.veri_kaynagi = veri_kaynagi
@@ -158,10 +180,12 @@ class RaporlarSayfasi(QWidget):
         duzen.addLayout(ust_satir)
         self.donem_basligi = etiket("", "alt_baslik")
         duzen.addWidget(self.donem_basligi)
+        self.veri_durumu_etiketi = etiket("Henüz rapor kaydı gelmedi.", "ikincil")
+        duzen.addWidget(self.veri_durumu_etiketi)
 
         oran_karti, self.oran_etiketi = ozet_karti(
-            "Referans aralığında süre", "Kişisel referansa göre örnek oran")
-        sure_karti, self.sure_etiketi = ozet_karti("Toplam izleme", "Seçilen dönemin örnek kayıtları")
+            "Referans aralığında süre", "Kişisel referansa göre hesaplanan oran")
+        sure_karti, self.sure_etiketi = ozet_karti("Toplam izleme", "Seçilen dönemin kayıtları")
         uyari_karti, self.uyari_etiketi = ozet_karti("Toplam uyarı", "Günlük kayıtların toplamı")
         duzen.addWidget(UyarlanirIzgara(
             [oran_karti, sure_karti, uyari_karti], en_fazla_sutun=3))
@@ -172,6 +196,9 @@ class RaporlarSayfasi(QWidget):
             "Seçilen dönemdeki uyarı sayısının günlere dağılımı.", "ikincil"))
         self.uyari_grafigi = CubukGrafik()
         grafik_karti.icerik.addWidget(self.uyari_grafigi, 1)
+        self.bos_grafik_etiketi = etiket("Bu dönem için uyarı kaydı bulunamadı.", "ikincil")
+        self.bos_grafik_etiketi.setAlignment(Qt.AlignCenter)
+        grafik_karti.icerik.addWidget(self.bos_grafik_etiketi, 1)
 
         hedef_karti = Kart()
         hedef_karti.icerik.addWidget(Rozet("KİŞİSEL HEDEF"), alignment=Qt.AlignLeft)
@@ -181,53 +208,75 @@ class RaporlarSayfasi(QWidget):
         self.hedef_cubugu = QProgressBar()
         self.hedef_cubugu.setRange(0, 100)
         self.hedef_cubugu.setTextVisible(False)
-        self.hedef_cubugu.setAccessibleName("Örnek hedefe ilerleme")
+        self.hedef_cubugu.setAccessibleName("Kişisel hedefe ilerleme")
         hedef_karti.icerik.addWidget(self.hedef_cubugu)
         self.degisim_etiketi = etiket("", "ikincil")
         hedef_karti.icerik.addWidget(self.degisim_etiketi)
         hedef_karti.icerik.addStretch()
-        hedef_karti.icerik.addWidget(etiket("Örnek değerlendirme", "alt_baslik"))
+        hedef_karti.icerik.addWidget(etiket("Dönem değerlendirmesi", "alt_baslik"))
         hedef_karti.icerik.addWidget(etiket(
             "Uyarıların günlere dağılımını inceleyerek hangi günlerin daha fazla dikkat "
             "gerektirdiğini görebilirsin. Gerçek kayıtlar bağlandığında bu alan güncellenecek.",
             "ikincil"))
         duzen.addWidget(EsnekSatir(grafik_karti, hedef_karti, esik=900, oranlar=(2, 1)), 1)
-        duzen.addWidget(etiket(
-            "Bu rapordaki sayılar tasarımı göstermek için oluşturulmuş demo verileridir.", "kucuk"))
+        duzen.addWidget(etiket("Rapor alanları veri kaynağından gelen kayıtlarla güncellenir.", "kucuk"))
+        self.veri_kaynagi.veri_degisti.connect(self._veri_degisti)
         self.raporu_guncelle()
 
     def donemi_degistir(self, donem):
         self.secilen_donem = donem
         self.raporu_guncelle()
+        self.rapor_istegi.emit(donem)
+
+    @pyqtSlot(str)
+    def _veri_degisti(self, kanal):
+        if kanal in ("rapor", "tum"):
+            self.raporu_guncelle()
 
     def raporu_guncelle(self):
-        rapor = self.veri_kaynagi.rapor_al(self.secilen_donem)
-        self.donem_basligi.setText(rapor["baslik"])
-        self.oran_etiketi.setText(f'%{rapor["oran"]}')
-        self.sure_etiketi.setText(rapor["sure"])
-        self.uyari_etiketi.setText(str(rapor["uyari"]))
-        self.uyari_grafigi.veri_ayarla(rapor["etiketler"], rapor["uyarilar"])
-        self.hedef_aciklamasi.setText(
-            f'Örnek hedef: sürenin %{rapor["hedef"]} kadarı referans aralığında. '
-            f'Bu dönemde %{rapor["oran"]} seviyesindesin.')
-        ilerleme = round(100 * rapor["oran"] / rapor["hedef"]) if rapor["hedef"] else 0
-        self.hedef_cubugu.setValue(min(100, ilerleme))
-        self.degisim_etiketi.setText(
-            f'Önceki örnek döneme göre {rapor["degisim"]} puan artış.')
+        durum, aciklama = self.veri_kaynagi.durum_al("rapor", self.secilen_donem)
+        rapor = self.veri_kaynagi.rapor_al(self.secilen_donem) if durum == "hazir" else None
+        degerler = rapor or {}
+        self.donem_basligi.setText(degerler.get("baslik") or ("Haftalık rapor" if self.secilen_donem == "haftalik" else "Aylık rapor"))
+        mesaj = {"veri_yok": "Henüz rapor kaydı gelmedi.", "yukleniyor": "Rapor yükleniyor…",
+                 "hata": "Rapor alınamadı.", "hazir": "Dönem kayıtları gösteriliyor." if rapor else "Bu dönem için rapor kaydı bulunamadı."}[durum]
+        self.veri_durumu_etiketi.setText(aciklama or mesaj)
+        oran, hedef = degerler.get("oran"), degerler.get("hedef")
+        self.oran_etiketi.setText(deger_yazisi(oran, "%", 1))
+        self.sure_etiketi.setText(sure_yazisi(degerler.get("sure_saniye")))
+        self.uyari_etiketi.setText(deger_yazisi(degerler.get("uyari")))
+        gunler, uyarilar = degerler.get("etiketler") or [], degerler.get("uyarilar") or []
+        self.uyari_grafigi.veri_ayarla(gunler, uyarilar)
+        self.uyari_grafigi.setVisible(bool(uyarilar))
+        self.bos_grafik_etiketi.setVisible(not uyarilar)
+        self.bos_grafik_etiketi.setText("Bu dönem için uyarı kaydı bulunamadı." if durum == "hazir" else aciklama or mesaj)
+        hedef_var = sayi_var(hedef) and hedef > 0 and sayi_var(oran)
+        self.hedef_aciklamasi.setText(f"Hedef: %{hedef:g}. Bu dönemde %{oran:g} seviyesindesin."
+                                    if hedef_var else "Hedef ilerlemesi için henüz yeterli veri yok.")
+        self.hedef_cubugu.setVisible(hedef_var)
+        self.hedef_cubugu.setValue(max(0, min(100, round(100 * oran / hedef))) if hedef_var else 0)
+        degisim = degerler.get("degisim")
+        self.degisim_etiketi.setText(f"Önceki döneme göre {degisim:+g} puan değişim."
+                                   if sayi_var(degisim) else "Önceki dönemle karşılaştırma için veri yok.")
+        self.pdf_dugmesi.setEnabled(bool(rapor))
+        self.pdf_dugmesi.setToolTip("" if rapor else "Rapor verisi geldiğinde kullanılabilir.")
 
     def pdf_kaydet(self):
+        durum, _ = self.veri_kaynagi.durum_al("rapor", self.secilen_donem)
+        rapor = self.veri_kaynagi.rapor_al(self.secilen_donem)
+        if durum != "hazir" or not rapor:
+            return
         # Diskte dosya yalnızca kullanıcının bu düğmeye basmasıyla oluşturulur.
         dosya_yolu, _ = QFileDialog.getSaveFileName(
-            self, "Örnek raporu PDF olarak kaydet",
-            f"PostureAI_{self.secilen_donem}_demo.pdf", "PDF dosyası (*.pdf)")
+            self, "Raporu PDF olarak kaydet",
+            f"PostureAI_{self.secilen_donem}.pdf", "PDF dosyası (*.pdf)")
         if not dosya_yolu:
             return
         if not dosya_yolu.lower().endswith(".pdf"):
             dosya_yolu += ".pdf"
-        rapor = self.veri_kaynagi.rapor_al(self.secilen_donem)
         satirlar = "".join(
             f'<tr><td>{escape(str(gun))}</td><td>{int(sayi)}</td></tr>'
-            for gun, sayi in zip(rapor["etiketler"], rapor["uyarilar"]))
+            for gun, sayi in zip(rapor.get("etiketler") or [], rapor.get("uyarilar") or []))
         try:
             belge = QTextDocument()
             belge.setDefaultFont(QFont("Segoe UI", 10))
@@ -235,18 +284,17 @@ class RaporlarSayfasi(QWidget):
                 <style>body {{ color:#172F3C; }} h1 {{ color:#159D91; }}
                 td, th {{ padding:7px; }} th {{ background:#EDF5F4; }}</style>
                 <h1>PostureAI · Duruş raporu</h1>
-                <h2>{escape(rapor['baslik'])}</h2>
-                <p><b>DEMO VERİLERİ</b> — Bu belge örnek sayılardan oluşturulmuştur.
-                Gerçek kamera ölçümü veya klinik değerlendirme içermez.</p>
-                <p>Referans aralığında süre: <b>%{rapor['oran']}</b><br>
-                Toplam izleme: <b>{escape(rapor['sure'])}</b><br>
-                Toplam uyarı: <b>{rapor['uyari']}</b></p>
+                <h2>{escape(rapor.get('baslik') or 'Duruş raporu')}</h2>
+                <p>Veri kaynağından alınan kayıtların özetidir.</p>
+                <p>Referans aralığında süre: <b>{deger_yazisi(rapor.get('oran'), '%', 1)}</b><br>
+                Toplam izleme: <b>{sure_yazisi(rapor.get('sure_saniye'))}</b><br>
+                Toplam uyarı: <b>{deger_yazisi(rapor.get('uyari'))}</b></p>
                 <h3>Günlük uyarılar</h3>
                 <table width="100%" cellspacing="0" border="1">
                 <tr><th>Gün</th><th>Uyarı sayısı</th></tr>{satirlar}</table>
                 <h3>Hedefe ilerleme</h3>
-                <p>Örnek hedef %{rapor['hedef']}, bu dönem %{rapor['oran']}.
-                Önceki örnek döneme göre {rapor['degisim']} puan artış.</p>
+                <p>Hedef: {deger_yazisi(rapor.get('hedef'), '%')}, bu dönem: {deger_yazisi(rapor.get('oran'), '%', 1)}.
+                Önceki döneme göre değişim: {deger_yazisi(rapor.get('degisim'))} puan.</p>
             """)
             yazici = QPrinter(QPrinter.HighResolution)
             yazici.setOutputFormat(QPrinter.PdfFormat)
@@ -262,4 +310,4 @@ class RaporlarSayfasi(QWidget):
                                 f"PDF kaydedilirken bir sorun oluştu. Dosyanın başka bir "
                                 f"programda açık olmadığını ve klasöre yazabildiğini kontrol et.\n\n{hata}")
             return
-        QMessageBox.information(self, "Rapor hazır", f"Örnek rapor kaydedildi:\n{dosya_yolu}")
+        QMessageBox.information(self, "Rapor hazır", f"Rapor kaydedildi:\n{dosya_yolu}")
