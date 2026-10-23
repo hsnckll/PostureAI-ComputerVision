@@ -1,21 +1,23 @@
 """Sohbet isteğini backend'e iletir; yalnız gelen gerçek yanıtları gösterir."""
 
 import math
+from html import escape
 
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QTextOption
+from PyQt5.QtCore import Qt, QTimer, QVariant, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QDesktopServices, QTextOption
 from PyQt5.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLineEdit, QScrollArea,
-    QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLineEdit, QProgressBar, QScrollArea,
+    QSizePolicy, QTextBrowser, QVBoxLayout, QWidget,
 )
 
 from arayuz.bilesenler import Kart, Rozet, dugme, etiket
+from asistan.saglik_asistani import kaynak_adresi_uygun
 
 
-class BalonMetni(QTextEdit):
+class BalonMetni(QTextBrowser):
     """Uzun sözcükleri de kaydırır; kendi kaydırma çubuğunu oluşturmaz."""
 
-    def __init__(self, metin, parent=None):
+    def __init__(self, metin, parent=None, bicimli=False):
         super().__init__(parent)
         self.setReadOnly(True)
         self.setFrameShape(QFrame.NoFrame)
@@ -26,8 +28,25 @@ class BalonMetni(QTextEdit):
         self.setMinimumWidth(0)
         self.setStyleSheet("background: transparent; color: #172F3C; border: 0; font-size: 13px;")
         self.document().setDocumentMargin(0)
-        self.setPlainText(metin)
+        self.document().setDefaultStyleSheet("a { color: #108C82; text-decoration: underline; }")
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.anchorClicked.connect(self._kaynagi_ac)
+        if bicimli:
+            # Modelin HTML üretmesine izin verme; başlık/liste/kalın yazıyı koru.
+            self.setMarkdown(escape(metin, quote=False))
+        else:
+            self.setPlainText(metin)
         self.document().documentLayout().documentSizeChanged.connect(self._yuksekligi_ayarla)
+
+    def _kaynagi_ac(self, adres):
+        # Mesaj içindeki yerel dosya veya rastgele site bağlantısı açılmaz.
+        if kaynak_adresi_uygun(adres.toString()):
+            QDesktopServices.openUrl(adres)
+
+    def loadResource(self, tur, adres):
+        # Markdown içindeki resimler yerel dosya veya uzaktan içerik yüklemesin.
+        return QVariant()
 
     def _yuksekligi_ayarla(self, _boyut=None):
         yukseklik = max(26, math.ceil(self.document().size().height()) + 6)
@@ -56,8 +75,8 @@ class YapayZekaSayfasi(QWidget):
         baslik_satiri.setContentsMargins(0, 0, 0, 0)
         tanitim = QVBoxLayout()
         tanitim.setSpacing(5)
-        tanitim.addWidget(etiket("Duruş günlüğünü birlikte inceleyelim", "alt_baslik"))
-        tanitim.addWidget(etiket("Duruş kayıtlarını sor, değişimleri keşfet.", "ikincil"))
+        tanitim.addWidget(etiket("Duruşunu konuşalım", "alt_baslik"))
+        tanitim.addWidget(etiket("Sorularını sor, kaynaklı genel hareket ve egzersiz bilgilerini keşfet.", "ikincil"))
         baslik_satiri.addLayout(tanitim, 1)
         self.baglanti_rozeti = Rozet("Bağlantı bekleniyor", "gri")
         baslik_satiri.addWidget(self.baglanti_rozeti)
@@ -68,7 +87,7 @@ class YapayZekaSayfasi(QWidget):
         self.oneri_duzeni.setContentsMargins(0, 0, 0, 0)
         self.oneri_duzeni.setSpacing(8)
         self.oneri_dugmeleri = []
-        for soru in ("Bugünkü kayıtlarım nasıl?", "Haftalık raporumu özetle", "5 dakika kuralı nasıl çalışır?"):
+        for soru in ("Masa başında nasıl hareketli kalabilirim?", "Boyun tutulmasında nelere dikkat etmeliyim?", "Duruş için genel egzersiz bilgisi verir misin?"):
             oneri_dugmesi = dugme(soru)
             oneri_dugmesi.setMinimumHeight(38)
             oneri_dugmesi.setMinimumWidth(0)
@@ -107,11 +126,19 @@ class YapayZekaSayfasi(QWidget):
         sohbet_karti.icerik.addWidget(self.mesaj_kaydirma_alani, 1)
 
         self.yanit_durumu_etiketi = etiket("Yapay zekâ bağlantısı henüz kurulmadı.", "kucuk")
-        sohbet_karti.icerik.addWidget(self.yanit_durumu_etiketi)
+        durum_satiri = QHBoxLayout()
+        durum_satiri.addWidget(self.yanit_durumu_etiketi, 1)
+        self.yanit_ilerlemesi = QProgressBar()
+        self.yanit_ilerlemesi.setRange(0, 0)
+        self.yanit_ilerlemesi.setTextVisible(False)
+        self.yanit_ilerlemesi.setFixedSize(110, 5)
+        self.yanit_ilerlemesi.hide()
+        durum_satiri.addWidget(self.yanit_ilerlemesi)
+        sohbet_karti.icerik.addLayout(durum_satiri)
         mesaj_yazma_satiri = QHBoxLayout()
         mesaj_yazma_satiri.setSpacing(10)
         self.mesaj_girisi = QLineEdit()
-        self.mesaj_girisi.setPlaceholderText("Duruş kayıtların hakkında bir soru yaz…")
+        self.mesaj_girisi.setPlaceholderText("Duruş, boyun veya sırt hakkında sorunu yaz…")
         self.mesaj_girisi.setAccessibleName("Asistana gönderilecek mesaj")
         self.mesaj_girisi.setMaxLength(2000)
         self.mesaj_girisi.setMinimumHeight(46)
@@ -122,6 +149,7 @@ class YapayZekaSayfasi(QWidget):
         mesaj_yazma_satiri.addWidget(self.mesaj_girisi, 1)
         mesaj_yazma_satiri.addWidget(self.gonder_dugmesi)
         sohbet_karti.icerik.addLayout(mesaj_yazma_satiri)
+        sohbet_karti.icerik.addWidget(etiket("Genel bilgi sağlar; muayene ve kişisel tedavinin yerine geçmez. Mesajların yanıt için yapay zekâ hizmetine gönderilir.", "kucuk"))
         ana_duzen.addWidget(sohbet_karti, 1)
         self.veri_kaynagi.veri_degisti.connect(self.verileri_guncelle)
         self.verileri_guncelle()
@@ -139,7 +167,7 @@ class YapayZekaSayfasi(QWidget):
         balon_duzeni.setContentsMargins(16, 12, 16, 12)
         balon_duzeni.setSpacing(6)
         balon_duzeni.addWidget(etiket("SEN" if kullanici else "POSTUREAI", "kucuk"))
-        balon_duzeni.addWidget(BalonMetni(metin))
+        balon_duzeni.addWidget(BalonMetni(metin, bicimli=not kullanici))
         if kullanici:
             satir_duzeni.addStretch(1)
         satir_duzeni.addWidget(balon, 9)
@@ -149,16 +177,18 @@ class YapayZekaSayfasi(QWidget):
         QTimer.singleShot(0, self._en_alta_kaydir)
 
     def _karsilama_ekle(self):
-        self._mesaj_ekle("Henüz sohbet yok. Yapay zekâ bağlantısı kurulduğunda duruş kayıtların hakkında soru sorabilirsin.")
+        self._mesaj_ekle("Merhaba! Duruş, boyun ve sırt konularında genel bilgi edinmene yardımcı olabilirim.\n\nSorunu anlatabilirsin. Gerekirse birkaç soru sorarım; kaynak kullandığımda bağlantılarını yanıtın altında gösteririm.")
 
     def _oneriyi_gonder(self, soru):
-        if not self.veri_kaynagi.sohbet_bekleniyor:
+        if not self.veri_kaynagi.sohbet_bekleniyor and not self.veri_kaynagi.sohbet_islem_suruyor:
             self.mesaj_girisi.setText(soru)
             self._soru_gonder()
 
     def _soru_gonder(self):
         soru = self.mesaj_girisi.text().strip()
-        if not soru or self.veri_kaynagi.sohbet_bekleniyor or not self.veri_kaynagi.baglantilar["asistan"]:
+        if (not soru or self.veri_kaynagi.sohbet_bekleniyor
+                or self.veri_kaynagi.sohbet_islem_suruyor
+                or not self.veri_kaynagi.baglantilar["asistan"]):
             return
         self.mesaj_girisi.clear()
         istek_no = self.veri_kaynagi.sohbet_sorusunu_ekle(soru)
@@ -175,20 +205,26 @@ class YapayZekaSayfasi(QWidget):
         if kanal in ("sohbet", "tum"):
             self._mesajlari_goster()
         bagli = self.veri_kaynagi.baglantilar["asistan"]
-        bekliyor = self.veri_kaynagi.sohbet_bekleniyor
+        bekliyor = self.veri_kaynagi.sohbet_bekleniyor or self.veri_kaynagi.sohbet_islem_suruyor
+        daha_once_yazabiliyordu = self.mesaj_girisi.isEnabled()
         self.gonder_dugmesi.setEnabled(bagli and not bekliyor)
         self.mesaj_girisi.setEnabled(bagli and not bekliyor)
-        self.baglanti_rozeti.setText("Asistan bağlı" if bagli else "Bağlantı bekleniyor")
+        self.baglanti_rozeti.setText("Yanıt hazırlanıyor" if bekliyor else "Asistan hazır" if bagli else "Bağlantı bekleniyor")
+        self.yanit_ilerlemesi.setVisible(bekliyor)
         for oneri in self.oneri_dugmeleri:
             oneri.setEnabled(bagli and not bekliyor)
         durum, aciklama = self.veri_kaynagi.durum_al("sohbet")
         if not bagli:
-            metin = "Yapay zekâ bağlantısı henüz kurulmadı."
+            metin = aciklama or "Yapay zekâ bağlantısı henüz kurulmadı."
         elif durum == "hata":
             metin = "Yanıt alınamadı: " + aciklama
+        elif self.veri_kaynagi.sohbet_islem_suruyor and not self.veri_kaynagi.sohbet_bekleniyor:
+            metin = "Önceki işlem tamamlanıyor; ardından yeni mesaj gönderebilirsin."
         else:
-            metin = "Yanıt bekleniyor…" if bekliyor else "Sorunu yazabilirsin."
+            metin = "Sorun değerlendiriliyor; gerekirse kaynaklar okunuyor…" if bekliyor else "Sorunu yazabilirsin. Enter ile gönder."
         self.yanit_durumu_etiketi.setText(metin)
+        if not daha_once_yazabiliyordu and self.mesaj_girisi.isEnabled() and self.isVisible():
+            self.mesaj_girisi.setFocus()
 
     def _mesajlari_goster(self):
         while self.mesaj_duzeni.count() > 1:
@@ -200,6 +236,8 @@ class YapayZekaSayfasi(QWidget):
                 self._mesaj_ekle(metin, kullanici=rol == "kullanici")
         else:
             self._karsilama_ekle()
+        if self.veri_kaynagi.sohbet_bekleniyor:
+            self._mesaj_ekle("Yanıtını hazırlıyorum…")
 
     def _en_alta_kaydir(self):
         kaydirma_cubugu = self.mesaj_kaydirma_alani.verticalScrollBar()
@@ -218,6 +256,6 @@ class YapayZekaSayfasi(QWidget):
         super().resizeEvent(olay)
         # Küçük ekranlarda yazma alanı ve okunabilir mesaj geçmişi önceliklidir.
         self.tanitim_alani.setVisible(self.height() >= 450)
-        self.oneri_alani.setVisible(self.height() >= 390)
+        self.oneri_alani.setVisible(self.height() >= 500 and self.width() >= 850)
         gereken_genislik = sum(oge.sizeHint().width() for oge in self.oneri_dugmeleri) + 16
         self._onerileri_yerlestir(3 if self.width() >= gereken_genislik else 1)

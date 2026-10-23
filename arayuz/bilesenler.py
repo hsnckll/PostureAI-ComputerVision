@@ -198,11 +198,11 @@ class CizgiGrafik(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setFont(QFont("Segoe UI", 9))
         alan = self._alan()
-        if not self.noktalar:
+        degerler = [nokta[1] for nokta in self.noktalar if sayi_var(nokta[1])]
+        if not degerler:
             p.setPen(QColor("#748590"))
             p.drawText(self.rect(), Qt.AlignCenter, "Bu tarih için ölçüm kaydı bulunamadı.")
             return
-        degerler = [nokta[1] for nokta in self.noktalar]
         alt = math.floor(min(degerler) - 2)
         ust = math.ceil(max(degerler) + 2)
         for adim in range(5):
@@ -211,27 +211,31 @@ class CizgiGrafik(QWidget):
             p.drawLine(QPointF(alan.left(), y), QPointF(alan.right(), y))
             p.setPen(QColor("#83929B"))
             p.drawText(QRectF(0, y - 10, 33, 20), Qt.AlignRight | Qt.AlignVCenter, f"{ust - adim * (ust - alt) / 4:.0f}{self.birim}")
-        konumlar = [QPointF(alan.left() + i * alan.width() / max(1, len(degerler) - 1),
+        konumlar = [QPointF(alan.left() + i * alan.width() / max(1, len(self.noktalar) - 1),
                            alan.bottom() - (v - alt) / (ust - alt) * alan.height())
-                    for i, v in enumerate(degerler)]
-        yol = QPainterPath(konumlar[0])
-        for konum in konumlar[1:]:
-            yol.lineTo(konum)
-        dolgu = QPainterPath(yol)
-        dolgu.lineTo(alan.right(), alan.bottom())
-        dolgu.lineTo(alan.left(), alan.bottom())
-        dolgu.closeSubpath()
-        gecis = QLinearGradient(0, alan.top(), 0, alan.bottom())
-        gecis.setColorAt(0, QColor(21, 157, 145, 52))
-        gecis.setColorAt(1, QColor(21, 157, 145, 2))
-        p.fillPath(dolgu, gecis)
+                    if sayi_var(v) else None for i, (_, v) in enumerate(self.noktalar)]
+        yol = QPainterPath()
+        onceki_var = False
+        for konum in konumlar:
+            if konum is None:
+                onceki_var = False
+            else:
+                if onceki_var:
+                    yol.lineTo(konum)
+                else:
+                    yol.moveTo(konum)
+                onceki_var = True
         p.setPen(QPen(QColor("#159D91"), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawPath(yol)
+        # Tek başına kalan dakika da görünür; eksik aralıkların üstünden çizgi geçmez.
+        for i, konum in enumerate(konumlar):
+            if konum is not None and (i == 0 or konumlar[i - 1] is None) and (i == len(konumlar) - 1 or konumlar[i + 1] is None):
+                p.drawEllipse(konum, 3, 3)
         adim_sayisi = min(5, len(self.noktalar))
         p.setPen(QColor("#83929B"))
         for i in range(adim_sayisi):
             index = round(i * (len(self.noktalar) - 1) / max(1, adim_sayisi - 1))
-            x = konumlar[index].x()
+            x = alan.left() + index * alan.width() / max(1, len(self.noktalar) - 1)
             p.drawText(QRectF(x - 25, alan.bottom() + 12, 50, 20), Qt.AlignCenter, self.noktalar[index][0])
 
     def mouseMoveEvent(self, olay):
@@ -239,7 +243,8 @@ class CizgiGrafik(QWidget):
             oran = (olay.x() - self._alan().left()) / self._alan().width()
             sira = max(0, min(len(self.noktalar) - 1, round(oran * (len(self.noktalar) - 1))))
             saat, deger = self.noktalar[sira]
-            QToolTip.showText(olay.globalPos(), f"{saat}  ·  {deger:.1f}{self.birim}", self)
+            metin = f"{deger:.1f}{self.birim}" if sayi_var(deger) else "Ölçüm yok"
+            QToolTip.showText(olay.globalPos(), f"{saat}  ·  {metin}", self)
         else:
             QToolTip.hideText()
 
@@ -252,6 +257,7 @@ class CubukGrafik(QWidget):
         super().__init__()
         self.etiketler, self.degerler = [], []
         self.setMinimumHeight(220)
+        self.setMouseTracking(True)
 
     def veri_ayarla(self, etiketler, degerler):
         self.etiketler, self.degerler = list(etiketler), list(degerler)
@@ -264,6 +270,7 @@ class CubukGrafik(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         alan = QRectF(8, 30, self.width() - 16, self.height() - 66)
         sutun = alan.width() / len(self.degerler)
+        etiket_adimi = max(1, math.ceil(50 / sutun))
         maksimum = max(1, max(self.degerler))
         p.setFont(QFont("Segoe UI", 9))
         for sira, (ad, deger) in enumerate(zip(self.etiketler, self.degerler)):
@@ -274,6 +281,19 @@ class CubukGrafik(QWidget):
             p.setBrush(QColor("#159D91" if sira == len(self.degerler) - 1 else "#C7E6E1"))
             p.drawRoundedRect(QRectF(x, alan.bottom() - yukseklik, genislik, yukseklik), 5, 5)
             p.setPen(QColor("#172F3C"))
-            p.drawText(QRectF(x - 10, alan.bottom() - yukseklik - 25, genislik + 20, 20), Qt.AlignCenter, str(deger))
+            if sutun >= 35:
+                p.drawText(QRectF(x - 10, alan.bottom() - yukseklik - 25, genislik + 20, 20), Qt.AlignCenter, str(deger))
             p.setPen(QColor("#748590"))
-            p.drawText(QRectF(alan.left() + sira * sutun, alan.bottom() + 10, sutun, 20), Qt.AlignCenter, ad)
+            if sira % etiket_adimi == 0:
+                p.drawText(QRectF(x + genislik / 2 - 25, alan.bottom() + 10, 50, 20), Qt.AlignCenter, ad)
+
+    def mouseMoveEvent(self, olay):
+        alan = QRectF(8, 30, self.width() - 16, self.height() - 66)
+        if self.degerler and alan.contains(QPointF(olay.pos())):
+            sira = min(len(self.degerler) - 1, int((olay.x() - alan.left()) / alan.width() * len(self.degerler)))
+            QToolTip.showText(olay.globalPos(), f"{self.etiketler[sira]} · {self.degerler[sira]} uyarı", self)
+        else:
+            QToolTip.hideText()
+
+    def leaveEvent(self, olay):
+        QToolTip.hideText()

@@ -20,6 +20,7 @@ class AnaPencere(QMainWindow):
     sohbet_istegi = pyqtSignal(int, str)
     kayit_istegi = pyqtSignal(object, str)
     rapor_istegi = pyqtSignal(str)
+    ozet_istegi = pyqtSignal()
 
     def __init__(self, veri_kaynagi=None):
         super().__init__()
@@ -31,7 +32,7 @@ class AnaPencere(QMainWindow):
             "genel": ("Genel Bakış", "Duruşuna ayırdığın küçük bir an, gününe iyi bir başlangıç."),
             "gecmis": ("Geçmiş", "Gün içindeki değişimleri ve oturumlarını birlikte incele."),
             "kalibrasyon": ("Kalibrasyon", "Kamera düzenin ve sana özel başlangıç duruşun."),
-            "yapay_zeka": ("Yapay Zeka", "Duruş kayıtlarını sorularla keşfet."),
+            "yapay_zeka": ("Yapay Zeka", "Duruş ve genel egzersiz bilgilerini kaynaklarıyla keşfet."),
             "raporlar": ("Raporlar", "İlerlemeni gör, sonraki küçük hedefini belirle."),
         }
         self.menu_dugmeleri = {}
@@ -98,6 +99,7 @@ class AnaPencere(QMainWindow):
             self.sayfa_indeksleri[anahtar] = self.sayfa_yigini.addWidget(gorunum)
         self.sayfalar["genel"].sayfa_istegi.connect(self.sayfa_ac)
         self.sayfalar["genel"].izleme_istegi.connect(self.izleme_istegi.emit)
+        self.sayfalar["genel"].yenile_istegi.connect(self.ozet_istegi.emit)
         self.sayfalar["kalibrasyon"].referans_istegi.connect(self.referans_istegi.emit)
         self.sayfalar["yapay_zeka"].soru_istegi.connect(self.sohbet_istegi.emit)
         self.sayfalar["gecmis"].kayit_istegi.connect(self.kayit_istegi.emit)
@@ -168,11 +170,23 @@ class AnaPencere(QMainWindow):
         self.sayfa_basligi.setText(self.sayfa_bilgileri[anahtar][0])
         self.sayfa_aciklamasi.setText(self.sayfa_bilgileri[anahtar][1])
         self.menu_dugmeleri[anahtar].setChecked(True)
+        self._veri_durumunu_guncelle("tum")
+
+        if anahtar == "genel":
+            self.ozet_istegi.emit()
+        elif anahtar == "gecmis":
+            sayfa = self.sayfalar["gecmis"]
+            self.kayit_istegi.emit(sayfa.tarih_secimi.date().toPyDate(), sayfa.olcum_secimi.currentData())
+        elif anahtar == "raporlar":
+            self.rapor_istegi.emit(self.sayfalar["raporlar"].secilen_donem)
 
     def _bildirimleri_goster(self):
         menu = QMenu(self)
         menu.setStyleSheet("QMenu { background: white; border: 1px solid #DDE6E9; padding: 8px; } QMenu::item { padding: 10px 18px; } QMenu::item:selected { background: #E7F5F1; }")
         durum, _ = self.veri_kaynagi.durum_al("ozet")
+        gunluk_durum, _ = self.veri_kaynagi.durum_al("gunluk")
+        if gunluk_durum != "veri_yok":
+            durum = gunluk_durum
         sayi = self.veri_kaynagi.ozet_al()["uyari_sayisi"]
         if durum == "hazir" and sayi_var(sayi):
             menu.addAction(f"Bugün {sayi:g} uyarı · Geçmişi aç", lambda: self.sayfa_ac("gecmis"))
@@ -183,9 +197,44 @@ class AnaPencere(QMainWindow):
 
     @pyqtSlot(str)
     def _veri_durumunu_guncelle(self, kanal):
-        if kanal not in ("ozet", "tum"):
+        if self.sayfa_yigini.currentWidget() is self.sayfalar["yapay_zeka"]:
+            if kanal not in ("sohbet", "baglanti", "tum"):
+                return
+            durum, aciklama = self.veri_kaynagi.durum_al("sohbet")
+            if not self.veri_kaynagi.baglantilar["asistan"]:
+                metin = "Asistan ayarı eksik" if durum == "hata" else "Bağlantı bekleniyor"
+            elif self.veri_kaynagi.sohbet_bekleniyor or self.veri_kaynagi.sohbet_islem_suruyor:
+                metin = "Yanıt hazırlanıyor"
+            else:
+                metin = "Yanıt alınamadı" if durum == "hata" else "Asistan hazır"
+            self.veri_durumu_rozeti.setText(metin)
+            self.veri_durumu_rozeti.setToolTip(aciklama)
+            return
+        if self.sayfa_yigini.currentIndex() == self.sayfa_indeksleri["gecmis"]:
+            if kanal not in ("gecmis", "tum"):
+                return
+            sayfa = self.sayfalar["gecmis"]
+            anahtar = (sayfa.tarih_secimi.date().toPyDate(), sayfa.olcum_secimi.currentData())
+            durum, aciklama = self.veri_kaynagi.durum_al("gecmis", anahtar)
+            self.veri_durumu_rozeti.setText({"veri_yok": "Veri bekleniyor", "yukleniyor": "Geçmiş yükleniyor",
+                                          "hata": "Geçmiş okunamadı", "hazir": "Geçmiş güncel"}[durum])
+            self.veri_durumu_rozeti.setToolTip(aciklama)
+            return
+        if self.sayfa_yigini.currentIndex() == self.sayfa_indeksleri["raporlar"]:
+            if kanal not in ("rapor", "tum"):
+                return
+            donem = self.sayfalar["raporlar"].secilen_donem
+            durum, aciklama = self.veri_kaynagi.durum_al("rapor", donem)
+            self.veri_durumu_rozeti.setText({"veri_yok": "Veri bekleniyor", "yukleniyor": "Rapor yükleniyor",
+                                          "hata": "Rapor okunamadı", "hazir": "Rapor güncel"}[durum])
+            self.veri_durumu_rozeti.setToolTip(aciklama)
+            return
+        if kanal not in ("ozet", "gunluk", "tum"):
             return
         durum, aciklama = self.veri_kaynagi.durum_al("ozet")
+        gunluk_durum, gunluk_aciklama = self.veri_kaynagi.durum_al("gunluk")
+        if gunluk_durum != "veri_yok":
+            durum, aciklama = gunluk_durum, gunluk_aciklama
         aktif = self.veri_kaynagi.ozet_al()["izleme_aktif"]
         metin = {"veri_yok": "Veri bekleniyor", "yukleniyor": "Veriler yükleniyor",
                  "hata": "Veri kaynağı hatası", "hazir": "İzleme aktif" if aktif else "Veriler güncel"}
@@ -213,3 +262,17 @@ class AnaPencere(QMainWindow):
             buton.setText("" if dar else self.sayfa_bilgileri[anahtar][0])
         for widget in [self.marka_etiketi, self.menu_aciklamasi, self.menu_alt_karti, self.surum_etiketi]:
             widget.setVisible(not dar)
+
+    def closeEvent(self, olay):
+        beklenenler = []
+        for ad, sayfa in (("asistan_baglantisi", "yapay_zeka"), ("genel_bakis_baglantisi", "genel"),
+                          ("gecmis_baglantisi", "gecmis"), ("rapor_baglantisi", "raporlar")):
+            baglanti = getattr(self, ad, None)
+            if baglanti is not None and not baglanti.kapat():
+                beklenenler.append(sayfa)
+        if beklenenler:
+            # Devam eden işler biter; pencere donmaz ve thread'ler zorla yok edilmez.
+            self.sayfa_ac(beklenenler[0])
+            olay.ignore()
+            return
+        super().closeEvent(olay)

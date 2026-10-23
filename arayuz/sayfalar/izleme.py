@@ -11,6 +11,7 @@ class GenelBakisSayfasi(QWidget):
     """Veri kaynağını gösterir; kamera veya ölçüm motoru çalıştırmaz."""
     sayfa_istegi = pyqtSignal(str)
     izleme_istegi = pyqtSignal(bool)
+    yenile_istegi = pyqtSignal()
 
     def __init__(self, veri_kaynagi, parent=None):
         super().__init__(parent)
@@ -24,10 +25,17 @@ class GenelBakisSayfasi(QWidget):
         ust_satir = QHBoxLayout()
         self.tarih_etiketi = etiket("", "kucuk")
         ust_satir.addWidget(self.tarih_etiketi, 1)
+        self.yenile_dugmesi = dugme("Yenile")
+        self.yenile_dugmesi.setToolTip("Bugünün kayıtlarını veritabanından yeniden oku.")
+        self.yenile_dugmesi.clicked.connect(self.yenile_istegi.emit)
+        ust_satir.addWidget(self.yenile_dugmesi)
         self.izleme_dugmesi = dugme("İzlemeyi başlat", birincil=True)
         self.izleme_dugmesi.clicked.connect(self._izleme_iste)
         ust_satir.addWidget(self.izleme_dugmesi)
         sayfa_duzeni.addLayout(ust_satir)
+        self.sql_durumu_etiketi = etiket("", "kucuk")
+        self.sql_durumu_etiketi.hide()
+        sayfa_duzeni.addWidget(self.sql_durumu_etiketi)
         sayfa_duzeni.addWidget(self._ozet_kartlari())
         # Artan pencere yüksekliğini boşluk yerine ana analiz alanı kullanır.
         sayfa_duzeni.addWidget(EsnekSatir(self._analiz_karti(), self._icgoru_karti(), esik=850, oranlar=(2, 1)), 1)
@@ -42,8 +50,9 @@ class GenelBakisSayfasi(QWidget):
         self.verileri_guncelle()
 
     def _ozet_kartlari(self):
+        self.ozet_aciklamalari = {}
         kart_bilgileri = [
-            ("durus_skoru", "Duruş skoru", "/ 100 · Veri geldiğinde hesaplanan skor", "logo"),
+            ("durus_skoru", "Duruş skoru", "/ 100 · Geçerli kayıtlarda referansa uyum", "logo"),
             ("izleme_suresi_saniye", "İzleme süresi", "Bugünün izleme süresi", "saat"),
             ("uyari_sayisi", "Hatırlatmalar", "Bugünün uyarı kayıtları", "bildirim"),
             ("kamera", "Kamera düzeni", "Aktif / toplam kamera", "kamera"),
@@ -62,7 +71,8 @@ class GenelBakisSayfasi(QWidget):
             if simge == "saat":
                 deger_etiketi.setStyleSheet("font-size: 26px; font-weight: 700;")
             kart.icerik.addWidget(deger_etiketi)
-            kart.icerik.addWidget(etiket(aciklama, "kucuk"))
+            self.ozet_aciklamalari[anahtar] = etiket(aciklama, "kucuk")
+            kart.icerik.addWidget(self.ozet_aciklamalari[anahtar])
             self.ozet_etiketleri[anahtar] = deger_etiketi
             kartlar.append(kart)
         return UyarlanirIzgara(kartlar, en_fazla_sutun=4, en_az_genislik=175)
@@ -155,34 +165,68 @@ class GenelBakisSayfasi(QWidget):
 
     @pyqtSlot(str)
     def verileri_guncelle(self, kanal="tum"):
-        if kanal not in ("ozet", "baglanti", "tum"):
+        if kanal not in ("ozet", "gunluk", "baglanti", "tum"):
             return
         ozet = self.veri_kaynagi.ozet_al()
         durum, aciklama = self.veri_kaynagi.durum_al("ozet")
         hazir = durum == "hazir"
-        tarih = QLocale(QLocale.Turkish, QLocale.Turkey).toString(QDate.currentDate(), "d MMMM yyyy, dddd")
+        gunluk_durum, gunluk_aciklama = self.veri_kaynagi.durum_al("gunluk")
+        gunluk_hazir = gunluk_durum == "hazir" if gunluk_durum != "veri_yok" else hazir
+        self.sql_durumu_etiketi.setText(gunluk_aciklama)
+        self.sql_durumu_etiketi.setVisible(bool(gunluk_aciklama))
+        self.yenile_dugmesi.setEnabled(gunluk_durum != "yukleniyor")
+        self.yenile_dugmesi.setText("Yükleniyor…" if gunluk_durum == "yukleniyor" else "Yenile")
+        gun = ozet["ozet_tarihi"]
+        tarih = QDate(gun.year, gun.month, gun.day) if gun else QDate.currentDate()
+        tarih = QLocale(QLocale.Turkish, QLocale.Turkey).toString(tarih, "d MMMM yyyy, dddd")
         self.tarih_etiketi.setText(tarih + "  /  Günlük özet")
         for anahtar in ("durus_skoru", "uyari_sayisi"):
-            self.ozet_etiketleri[anahtar].setText(deger_yazisi(ozet[anahtar] if hazir else None))
-        self.izleme_suresi_etiketi.setText(sure_yazisi(ozet["izleme_suresi_saniye"] if hazir else None))
+            self.ozet_etiketleri[anahtar].setText(deger_yazisi(ozet[anahtar] if gunluk_hazir else None))
+        self.izleme_suresi_etiketi.setText(sure_yazisi(ozet["izleme_suresi_saniye"] if gunluk_hazir else None))
+        self.izleme_suresi_etiketi.setToolTip("Oturumların bugüne denk gelen süresi. Kapanmamış oturumlar son ölçüm kaydına kadar sayılır.")
+        olcum_dbden = ozet["olcum_kaynagi"] == "veritabani"
+        kamera_dbden = ozet["kamera_kaynagi"] == "veritabani"
         aktif_kamera = deger_yazisi(ozet["aktif_kamera"] if hazir else None)
         toplam_kamera = deger_yazisi(ozet["toplam_kamera"] if hazir else None)
         self.ozet_etiketleri["kamera"].setText(f"{aktif_kamera} / {toplam_kamera}")
+        kamera_zamani = ozet["kamera_durumu_zamani"]
+        if kamera_dbden:
+            kamera_aciklamasi = ("Son kayıt · " + kamera_zamani.strftime("%d.%m %H:%M")
+                                if kamera_zamani else "Henüz kamera durum kaydı yok.")
+            self.ozet_aciklamalari["kamera"].setText(kamera_aciklamasi)
+            self.ozet_etiketleri["kamera"].setToolTip("Son kayıtta aktif / tanımlı kamera kanalı. Ön, sol ve sağ için 3 kanal bulunur; cihazlar burada canlı sorgulanmaz.")
+        else:
+            self.ozet_aciklamalari["kamera"].setText("Aktif / toplam kamera")
+            self.ozet_etiketleri["kamera"].setToolTip("")
+        olcum_zamani = ozet["son_olcum_zamani"]
         for anahtar, deger_etiketi in self.aci_etiketleri.items():
             deger = ozet[anahtar] if hazir else None
             var = sayi_var(deger)
             deger_etiketi.setText(deger_yazisi(deger, "°", 1))
             self.aci_cubuklari[anahtar].setVisible(var)
             self.aci_cubuklari[anahtar].setValue(round(deger) if var else 0)
-            self.aci_aciklamalari[anahtar].setText("Gelen ölçüm" if var else "Henüz ölçüm alınmadı.")
-        oran = ozet["iyi_durus_orani"] if hazir else None
+            aci_aciklamasi = "Gelen ölçüm" if var else "Henüz ölçüm alınmadı."
+            if olcum_dbden:
+                aci_aciklamasi = ("Son kayıt · " + olcum_zamani.strftime("%H:%M:%S")
+                                 if var and olcum_zamani else "Geçerli kayıtlı değer yok.")
+            self.aci_aciklamalari[anahtar].setText(aci_aciklamasi)
+        oran = ozet["iyi_durus_orani"] if gunluk_hazir else None
         self.iyi_durus_orani_etiketi.setText(deger_yazisi(oran, "%", 1))
-        self.icgoru_aciklamasi.setText("Bugünkü kayıtlarda referans aralığında geçirilen süre."
-                                     if sayi_var(oran) else "Günlük özet için henüz kayıt gelmedi.")
+        sayi = ozet["gecerli_kayit_sayisi"]
+        if sayi_var(oran):
+            self.icgoru_aciklamasi.setText(f"Bugünkü {sayi} geçerli kaydın referans aralığında kalan yüzdesi."
+                                         if sayi is not None else "Geçerli kayıtlarda referansa uyum oranı.")
+        else:
+            self.icgoru_aciklamasi.setText("Günlük özet için geçerli ölçüm kaydı yok."
+                                         if gunluk_hazir else "Günlük özet henüz yüklenmedi.")
         metin = {"veri_yok": "Ölçüm bekleniyor", "yukleniyor": "Veriler yükleniyor…",
                  "hata": "Ölçüm verisi alınamadı", "hazir": ozet["durus_durumu"] or "Ölçüm bekleniyor"}
         self.olcum_durumu_etiketi.setText(metin[durum])
         self.analiz_aciklamasi.setText(aciklama or ("Son gelen ölçümler gösteriliyor." if hazir else "Henüz ölçüm alınmadı."))
+        if olcum_dbden and hazir:
+            metin = ("Veritabanındaki son ölçüm · " + olcum_zamani.strftime("%d.%m.%Y %H:%M:%S")
+                     if olcum_zamani else "Bugün veritabanına ölçüm kaydı gelmedi.")
+            self.analiz_aciklamasi.setText(metin)
         bagli = self.veri_kaynagi.baglantilar["olcum_motoru"]
         self.izleme_dugmesi.setEnabled(bagli)
         self.izleme_dugmesi.setText("İzlemeyi durdur" if ozet["izleme_aktif"] else "İzlemeyi başlat")
