@@ -2,7 +2,7 @@
 
 from PyQt5.QtCore import QDate, QLocale, QPointF, QRectF, Qt, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
-from PyQt5.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, UyarlanirIzgara, dugme,
                               etiket, ikon, deger_yazisi, sure_yazisi, sayi_var)
 
@@ -10,7 +10,7 @@ from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, UyarlanirIzgara, dugme,
 class GenelBakisSayfasi(QWidget):
     """Veri kaynağını gösterir; kamera veya ölçüm motoru çalıştırmaz."""
     sayfa_istegi = pyqtSignal(str)
-    izleme_istegi = pyqtSignal(bool)
+    izleme_istegi = pyqtSignal(bool) # İçindeki bool, başlatma mı yoksa durdurma mı istendiğini taşıyor
     yenile_istegi = pyqtSignal()
 
     def __init__(self, veri_kaynagi, parent=None):
@@ -159,9 +159,8 @@ class GenelBakisSayfasi(QWidget):
         return kart
 
     def _izleme_iste(self):
-        if self.veri_kaynagi.baglantilar["olcum_motoru"]:
-            aktif = self.veri_kaynagi.ozet_al()["izleme_aktif"]
-            self.izleme_istegi.emit(not aktif)
+        aktif = self.veri_kaynagi.ozet_al()["izleme_aktif"]
+        self.izleme_istegi.emit(not aktif)
 
     @pyqtSlot(str)
     def verileri_guncelle(self, kanal="tum"):
@@ -227,10 +226,10 @@ class GenelBakisSayfasi(QWidget):
             metin = ("Veritabanındaki son ölçüm · " + olcum_zamani.strftime("%d.%m.%Y %H:%M:%S")
                      if olcum_zamani else "Bugün veritabanına ölçüm kaydı gelmedi.")
             self.analiz_aciklamasi.setText(metin)
-        bagli = self.veri_kaynagi.baglantilar["olcum_motoru"]
-        self.izleme_dugmesi.setEnabled(bagli)
+        # Oturum isteği, ölçüm motorunun bağlantısından bağımsızdır.
+        self.izleme_dugmesi.setEnabled(True)
         self.izleme_dugmesi.setText("İzlemeyi durdur" if ozet["izleme_aktif"] else "İzlemeyi başlat")
-        self.izleme_dugmesi.setToolTip("" if bagli else "Ölçüm motoru bağlandığında kullanılabilir.")
+        self.izleme_dugmesi.setToolTip("Başlatma/durdurma isteği gönderir. Oturum işlemleri henüz bağlanmadı.")
 
 
 class KameraDuzeniSemasi(QWidget):
@@ -307,9 +306,15 @@ class KalibrasyonSayfasi(QWidget):
 
     def _referans_karti(self):
         kart = Kart()
+        self.referans_karti_duzeni = kart.icerik
         kart.icerik.addWidget(Rozet("KİŞİSEL REFERANS"))
         kart.icerik.addWidget(etiket("Başlangıç noktanı belirle", "baslik"))
-        kart.icerik.addWidget(etiket("Referans bilgisi geldiğinde kişisel başlangıç değerlerin burada görünecek.", "ikincil"))
+        kart.icerik.addWidget(etiket("Normal çalışma pozisyonunda rahat dik otur. Referans için 5 dakika geçerli ölçüm gerekir.", "ikincil"))
+        self.referans_yontemi = QComboBox()
+        self.referans_yontemi.setAccessibleName("Referans ölçüm yöntemi")
+        self.referans_yontemi.addItem("Yan kameralar (2B)", "baslat_2b")
+        self.referans_yontemi.addItem("Ortak 3B (deneysel)", "baslat")
+        kart.icerik.addWidget(self.referans_yontemi)
         self.referans_acisi_etiketi = etiket("—", "deger")
         kart.icerik.addWidget(self.referans_acisi_etiketi)
         self.referans_ayrintisi = etiket("Henüz referans bilgisi gelmedi.", "ikincil")
@@ -324,7 +329,8 @@ class KalibrasyonSayfasi(QWidget):
         kart.icerik.addWidget(self.referans_durumu)
         kart.icerik.addStretch()
         self.referans_baslat_dugmesi = dugme("Referans almayı başlat", birincil=True)
-        self.referans_baslat_dugmesi.clicked.connect(lambda: self.referans_istegi.emit("baslat"))
+        self.referans_baslat_dugmesi.clicked.connect(
+            lambda: self.referans_istegi.emit(self.referans_yontemi.currentData()))
         kart.icerik.addWidget(self.referans_baslat_dugmesi)
         self.referans_iptal_dugmesi = dugme("İptal et")
         self.referans_iptal_dugmesi.setEnabled(False)
@@ -363,20 +369,30 @@ class KalibrasyonSayfasi(QWidget):
         ilerleme = self.veri_kaynagi.referans_ilerlemesi_al()
         suruyor = durum == "yukleniyor"
         self.referans_acisi_etiketi.setText(deger_yazisi(referans.get("bas_govde_acisi") if referans else None, "°", 1))
-        self.referans_ayrintisi.setText(
-            f"Açı toleransı: {deger_yazisi(referans.get('aci_toleransi'), '°', 1)}\n"
-            f"Referans süresi: {sure_yazisi(referans.get('sure_saniye'))}"
-            if referans else "Henüz referans bilgisi gelmedi.")
+        ayrinti = "Henüz referans bilgisi gelmedi."
+        if referans:
+            ayrinti = f"Referans süresi: {sure_yazisi(referans.get('sure_saniye'))}"
+            yanlar = referans.get("yan_referanslar")
+            if yanlar:
+                for taraf, ad in (("sol", "Sol"), ("sag", "Sağ")):
+                    bas = deger_yazisi(yanlar[taraf].get("bas_govde_acisi"), "°", 1)
+                    govde = deger_yazisi(yanlar[taraf].get("govde_acisi"), "°", 1)
+                    ayrinti += f"\n{ad} baş–gövde {bas} · gövde {govde}"
+            if sayi_var(referans.get("aci_toleransi")):
+                ayrinti += f"\nAçı toleransı: {deger_yazisi(referans['aci_toleransi'], '°', 1)}"
+        self.referans_ayrintisi.setText(ayrinti)
         self.referans_ilerlemesi.setVisible(suruyor)
         hedef, gecen = ilerleme.get("hedef_saniye"), ilerleme.get("gecen_saniye")
         self.referans_ilerlemesi.setValue(0)
         if suruyor and sayi_var(hedef) and hedef > 0 and sayi_var(gecen):
             self.referans_ilerlemesi.setValue(max(0, min(100, round(100 * gecen / hedef))))
-            aciklama = f"Referans alınıyor: {sure_yazisi(gecen)} / {sure_yazisi(hedef)}"
+            sure = f"{sure_yazisi(gecen)} / {sure_yazisi(hedef)}"
+            aciklama = f"{sure}\n{aciklama}" if aciklama else sure
         metin = {"veri_yok": "Henüz referans bilgisi gelmedi.", "yukleniyor": "Referans ölçümleri toplanıyor…",
                  "hata": "Referans bilgisi alınamadı.", "hazir": "Kayıtlı referans gösteriliyor." if referans else "Kayıtlı referans bulunamadı."}
         self.referans_durumu.setText(aciklama or metin[durum])
         bagli = self.veri_kaynagi.baglantilar["referans_motoru"]
+        self.referans_yontemi.setEnabled(bagli and not suruyor)
         self.referans_baslat_dugmesi.setEnabled(bagli and not suruyor)
         self.referans_baslat_dugmesi.setToolTip("" if bagli else "Referans motoru bağlandığında kullanılabilir.")
         self.referans_iptal_dugmesi.setEnabled(bagli and suruyor)

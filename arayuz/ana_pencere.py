@@ -266,7 +266,8 @@ class AnaPencere(QMainWindow):
     def closeEvent(self, olay):
         beklenenler = []
         for ad, sayfa in (("asistan_baglantisi", "yapay_zeka"), ("genel_bakis_baglantisi", "genel"),
-                          ("gecmis_baglantisi", "gecmis"), ("rapor_baglantisi", "raporlar")):
+                          ("gecmis_baglantisi", "gecmis"), ("rapor_baglantisi", "raporlar"),
+                          ("referans_deneyi", "kalibrasyon"), ("canli_baseline", "kalibrasyon")):
             baglanti = getattr(self, ad, None)
             if baglanti is not None and not baglanti.kapat():
                 beklenenler.append(sayfa)
