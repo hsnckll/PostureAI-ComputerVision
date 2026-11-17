@@ -3,18 +3,18 @@
 from html import escape
 from pathlib import Path
 
-from PyQt5.QtCore import QDate, QLocale, Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QFont, QTextDocument
+from PyQt5.QtCore import QDate, QLocale, QPointF, Qt, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPen, QTextDocument
 from PyQt5.QtPrintSupport import QPrinter
 from PyQt5.QtWidgets import (
     QAbstractItemView, QButtonGroup, QComboBox, QDateEdit, QFileDialog,
-    QHBoxLayout, QHeaderView, QMessageBox, QProgressBar, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QHBoxLayout, QHeaderView, QLineEdit, QListView, QMessageBox, QProgressBar, QTableWidget,
+    QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from arayuz.bilesenler import (
     CizgiGrafik, CubukGrafik, EsnekSatir, Kart, Rozet, UyarlanirIzgara,
-    dugme, etiket, deger_yazisi, sure_yazisi, sayi_var,
+    dugme, etiket, deger_yazisi, ikon, sure_yazisi, sayi_var,
 )
 
 
@@ -28,6 +28,25 @@ def ozet_karti(baslik, aciklama):
     return kart, deger_etiketi
 
 
+class GecmisSecimOku:
+    def paintEvent(self, olay):
+        super().paintEvent(olay)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#327F78"), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = self.width() - 16, self.height() / 2
+        p.drawLine(QPointF(x - 3.5, y - 1.5), QPointF(x, y + 2))
+        p.drawLine(QPointF(x, y + 2), QPointF(x + 3.5, y - 1.5))
+
+
+class GecmisTarihSecimi(GecmisSecimOku, QDateEdit):
+    pass
+
+
+class GecmisOlcumSecimi(GecmisSecimOku, QComboBox):
+    pass
+
+
 class GecmisSayfasi(QWidget):
     kayit_istegi = pyqtSignal(object, str)
 
@@ -39,29 +58,56 @@ class GecmisSayfasi(QWidget):
         duzen.setSpacing(20)
 
         secimler = Kart()
+        secimler.setProperty("gecmisSecimleri", True)
         secimler.icerik.addWidget(etiket("Günün duruş kaydı", "alt_baslik"))
         secimler.icerik.addWidget(etiket(
             "Bir gün ve ölçüm seçerek kayıtları incele.", "ikincil"))
         self.veri_durumu_etiketi = etiket("Henüz kayıt gelmedi.", "kucuk")
         secimler.icerik.addWidget(self.veri_durumu_etiketi)
         secim_satiri = QHBoxLayout()
-        self.tarih_secimi = QDateEdit()
+        secim_satiri.setSpacing(12)
+        secim_satiri.setAlignment(Qt.AlignLeft | Qt.AlignBottom)
+        self.tarih_secimi = GecmisTarihSecimi()
+        self.tarih_secimi.setObjectName("gecmisTarih")
         self.tarih_secimi.setCalendarPopup(True)
         self.tarih_secimi.setLocale(QLocale(QLocale.Turkish, QLocale.Turkey))
         self.tarih_secimi.setDisplayFormat("dd MMMM yyyy")
         self.tarih_secimi.setAccessibleName("Kayıt tarihi")
         self.tarih_secimi.setToolTip("Kayıtlarını incelemek istediğin günü seç.")
         self.tarih_secimi.setDate(QDate.currentDate())
-        self.olcum_secimi = QComboBox()
+        self.tarih_secimi.setMinimumWidth(176)
+        self.tarih_secimi.setMinimumHeight(42)
+        self.tarih_secimi.lineEdit().addAction(ikon("takvim", "#147F77", 16), QLineEdit.LeadingPosition)
+        takvim = self.tarih_secimi.calendarWidget()
+        takvim.setObjectName("gecmisTakvim")
+        takvim.setVerticalHeaderFormat(takvim.NoVerticalHeader)
+        for ad, ok in (("qt_calendar_prevmonth", "‹"), ("qt_calendar_nextmonth", "›")):
+            dugme_nesnesi = takvim.findChild(QToolButton, ad)
+            if dugme_nesnesi is not None:
+                dugme_nesnesi.setIcon(QIcon())
+                dugme_nesnesi.setText(ok)
+        self.olcum_secimi = GecmisOlcumSecimi()
+        self.olcum_secimi.setObjectName("gecmisOlcum")
+        self.olcum_secimi.setView(QListView(self.olcum_secimi))
+        self.olcum_secimi.setMinimumWidth(184)
+        self.olcum_secimi.setMinimumHeight(42)
         self.olcum_secimi.setAccessibleName("Grafikte gösterilecek ölçüm")
         for ad, anahtar in [("Baş–gövde açısı", "bas_govde_acisi"),
-                            ("Gövde yönü sapması", "govde_yonu_sapmasi"), ("Omuz farkı", "omuz_farki")]:
+                            ("Gövde yönü sapması", "govde_yonu_sapmasi")]:
             self.olcum_secimi.addItem(ad, anahtar)
-        secim_satiri.addWidget(self.tarih_secimi)
-        secim_satiri.addWidget(self.olcum_secimi)
+        for baslik, alan in (("TARİH", self.tarih_secimi), ("ÖLÇÜM", self.olcum_secimi)):
+            grup = QVBoxLayout()
+            grup.setSpacing(5)
+            ad = etiket(baslik, "gecmisAlanAdi")
+            ad.setBuddy(alan)
+            grup.addWidget(ad)
+            grup.addWidget(alan)
+            secim_satiri.addLayout(grup)
         self.yenile_dugmesi = dugme("Yenile")
+        self.yenile_dugmesi.setObjectName("gecmisYenile")
+        self.yenile_dugmesi.setMinimumHeight(42)
         self.yenile_dugmesi.clicked.connect(self._secim_degisti)
-        secim_satiri.addWidget(self.yenile_dugmesi)
+        secim_satiri.addWidget(self.yenile_dugmesi, 0, Qt.AlignBottom)
         secim_satiri.addStretch()
         secimler.icerik.addLayout(secim_satiri)
         duzen.addWidget(secimler)
@@ -80,6 +126,8 @@ class GecmisSayfasi(QWidget):
         grafik_karti.icerik.addWidget(self.grafik_basligi)
         grafik_karti.icerik.addWidget(etiket(
             "Seçilen güne ait ölçümlerin zaman içindeki değişimi.", "ikincil"))
+        self.grafik_referansi = etiket("", "kucuk")
+        grafik_karti.icerik.addWidget(self.grafik_referansi)
         self.cizgi_grafik = CizgiGrafik()
         grafik_karti.icerik.addWidget(self.cizgi_grafik, 1)
         self.bos_kayit_etiketi = etiket(
@@ -92,9 +140,10 @@ class GecmisSayfasi(QWidget):
 
         oturumlar_karti = Kart()
         oturumlar_karti.icerik.addWidget(etiket("Oturumlar", "alt_baslik"))
-        self.oturum_tablosu = QTableWidget(0, 4)
+        self.oturum_tablosu = QTableWidget(0, 5)
         self.oturum_tablosu.setHorizontalHeaderLabels(
-            ["Saat aralığı", "İzleme süresi", "Referansa yakın ölçüm (%)", "Uyarı"])
+            ["Saat aralığı", "İzleme süresi", "Referansa yakın (%)", "Ort. açı farkı", "Uyarı"])
+        self.oturum_tablosu.horizontalHeaderItem(3).setToolTip("Geçerli ölçümler ile oturumun referansı arasındaki mutlak farkın ortalaması.")
         self.oturum_tablosu.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.oturum_tablosu.verticalHeader().hide()
         self.oturum_tablosu.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -136,7 +185,19 @@ class GecmisSayfasi(QWidget):
         self.veri_durumu_etiketi.setText(aciklama or mesaj)
         self.bos_kayit_etiketi.setText((aciklama or mesaj) if durum != "hazir" else "Bu tarih için ölçüm kaydı bulunamadı.")
         self.grafik_basligi.setText(f"{self.olcum_secimi.currentText()} · dakikalık ortalamalar")
-        self.cizgi_grafik.veri_ayarla(noktalar, birim="°")
+        seriler = ozet.get("grafik_serileri", [])
+        referanslar = [s for s in seriler if sayi_var(s["referans"])]
+        if len(referanslar) == 1:
+            tek = referanslar[0]
+            karsilastirma = f"Referans #{tek['baseline_id']} · {tek['referans']:.1f}°"
+        else:
+            karsilastirma = "Her ölçüm kendi oturumunun referansı ile karşılaştırılır."
+        if olcum == "govde_yonu_sapmasi" and len(referanslar) == 1:
+            karsilastirma += " (referanstan fark)"
+        self.grafik_referansi.setText(karsilastirma + "   ·   Kesik çizgi: referans   ·   Turuncu: üstü   ·   Mavi: altı")
+        self.grafik_referansi.setVisible(bool(referanslar))
+        self.cizgi_grafik.veri_ayarla(noktalar, birim="°", seriler=seriler,
+                                     sifirdan_baslat=olcum == "govde_yonu_sapmasi")
         self.cizgi_grafik.setVisible(bool(noktalar))
         self.bos_kayit_etiketi.setVisible(not noktalar)
         degerler = [deger for _, deger in noktalar if sayi_var(deger)]
@@ -150,9 +211,18 @@ class GecmisSayfasi(QWidget):
         self.oturum_etiketi.setText(str(len(oturumlar)) if durum == "hazir" else "—")
         self.oturum_tablosu.setRowCount(len(oturumlar))
         for satir, oturum in enumerate(oturumlar):
-            for sutun, anahtar in enumerate(["saat", "sure", "oran", "uyari"]):
-                hucre = QTableWidgetItem(deger_yazisi(oturum.get(anahtar)))
+            fark = deger_yazisi(oturum.get("ortalama_fark"), "°", 1)
+            if oturum.get("en_yakin"):
+                fark += " · En yakın"
+            degerler = (oturum.get("saat"), oturum.get("sure"), oturum.get("oran"), fark, oturum.get("uyari"))
+            for sutun, deger in enumerate(degerler):
+                hucre = QTableWidgetItem(deger_yazisi(deger))
                 hucre.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+                if sutun == 3 and oturum.get("en_yakin"):
+                    hucre.setForeground(QColor("#08796C"))
+                    yazi = hucre.font()
+                    yazi.setBold(True)
+                    hucre.setFont(yazi)
                 self.oturum_tablosu.setItem(satir, sutun, hucre)
         self.oturum_tablosu.setVisible(bool(oturumlar))
         self.bos_oturum_etiketi.setVisible(not oturumlar)

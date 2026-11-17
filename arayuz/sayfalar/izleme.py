@@ -5,6 +5,7 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, UyarlanirIzgara, dugme,
                               etiket, ikon, deger_yazisi, sure_yazisi, sayi_var)
+from goruntu_isleme.yan_durus import FILTRE_ADLARI
 
 
 class GenelBakisSayfasi(QWidget):
@@ -86,8 +87,7 @@ class GenelBakisSayfasi(QWidget):
         kart.icerik.addLayout(baslik_satiri)
         kart.icerik.addWidget(etiket("Gelen ölçümler ve kişisel referansa göre değişimler.", "ikincil"))
         aci_bilgileri = [("bas_govde_acisi", "Baş–gövde açısı", 180),
-                        ("govde_yonu_sapmasi", "Gövde yönü sapması", 180),
-                        ("omuz_farki", "Omuz farkı", 90)]
+                        ("govde_yonu_sapmasi", "Gövde yönü sapması", 180)]
         aci_kartlari = []
         for anahtar, baslik, ust_sinir in aci_bilgileri:
             alan = QFrame()
@@ -113,7 +113,7 @@ class GenelBakisSayfasi(QWidget):
             self.aci_cubuklari[anahtar] = aci_cubugu
             self.aci_aciklamalari[anahtar] = aciklama_etiketi
             aci_kartlari.append(alan)
-        kart.icerik.addWidget(UyarlanirIzgara(aci_kartlari, en_fazla_sutun=3, en_az_genislik=135), 1)
+        kart.icerik.addWidget(UyarlanirIzgara(aci_kartlari, en_fazla_sutun=2, en_az_genislik=135), 1)
         self.analiz_aciklamasi = etiket("Henüz ölçüm alınmadı.", "kucuk")
         kart.icerik.addWidget(self.analiz_aciklamasi)
         kalibrasyon_dugmesi = dugme("Kamera düzenini incele  →")
@@ -226,10 +226,12 @@ class GenelBakisSayfasi(QWidget):
             metin = ("Veritabanındaki son ölçüm · " + olcum_zamani.strftime("%d.%m.%Y %H:%M:%S")
                      if olcum_zamani else "Bugün veritabanına ölçüm kaydı gelmedi.")
             self.analiz_aciklamasi.setText(metin)
-        # Oturum isteği, ölçüm motorunun bağlantısından bağımsızdır.
-        self.izleme_dugmesi.setEnabled(True)
-        self.izleme_dugmesi.setText("İzlemeyi durdur" if ozet["izleme_aktif"] else "İzlemeyi başlat")
-        self.izleme_dugmesi.setToolTip("Başlatma/durdurma isteği gönderir. Oturum işlemleri henüz bağlanmadı.")
+        self.izleme_dugmesi.setEnabled(not ozet["izleme_isleniyor"])
+        if ozet["izleme_isleniyor"]:
+            self.izleme_dugmesi.setText("Durduruluyor…" if ozet["izleme_aktif"] else "Başlatılıyor…")
+        else:
+            self.izleme_dugmesi.setText("İzlemeyi durdur" if ozet["izleme_aktif"] else "İzlemeyi başlat")
+        self.izleme_dugmesi.setToolTip("Kayıtlı 2B referansla canlı izleme ve SQL kaydı.")
 
 
 class KameraDuzeniSemasi(QWidget):
@@ -312,7 +314,8 @@ class KalibrasyonSayfasi(QWidget):
         kart.icerik.addWidget(etiket("Normal çalışma pozisyonunda rahat dik otur. Referans için 5 dakika geçerli ölçüm gerekir.", "ikincil"))
         self.referans_yontemi = QComboBox()
         self.referans_yontemi.setAccessibleName("Referans ölçüm yöntemi")
-        self.referans_yontemi.addItem("Yan kameralar (2B)", "baslat_2b")
+        for yontem, ad in FILTRE_ADLARI.items():
+            self.referans_yontemi.addItem(f"2B · {ad}", yontem)
         self.referans_yontemi.addItem("Ortak 3B (deneysel)", "baslat")
         kart.icerik.addWidget(self.referans_yontemi)
         self.referans_acisi_etiketi = etiket("—", "deger")

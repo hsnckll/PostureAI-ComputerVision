@@ -2,7 +2,7 @@
 
 import math
 from PyQt5.QtCore import QByteArray, QPointF, QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PyQt5.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
 from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QLabel, QPushButton,
                             QSizePolicy, QToolTip, QVBoxLayout, QWidget)
@@ -180,14 +180,21 @@ class CizgiGrafik(QWidget):
     def __init__(self):
         super().__init__()
         self.noktalar = []
+        self.seriler = []
         self.birim = "°"
+        self.sifirdan_baslat = False
         self.setMinimumHeight(240)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-    def veri_ayarla(self, noktalar, birim="°"):
+    def veri_ayarla(self, noktalar, birim="°", seriler=None, *, sifirdan_baslat=False):
         self.noktalar = list(noktalar)
+        self.seriler = list(seriler or [])
+        if self.noktalar and not self.seriler:
+            self.seriler = [{"referans": None, "baseline_id": None,
+                             "degerler": [deger for _, deger in self.noktalar]}]
         self.birim = birim
+        self.sifirdan_baslat = sifirdan_baslat
         self.update()
 
     def _alan(self):
@@ -198,12 +205,13 @@ class CizgiGrafik(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setFont(QFont("Segoe UI", 9))
         alan = self._alan()
-        degerler = [nokta[1] for nokta in self.noktalar if sayi_var(nokta[1])]
+        degerler = [deger for seri in self.seriler for deger in seri["degerler"] if sayi_var(deger)]
         if not degerler:
             p.setPen(QColor("#748590"))
             p.drawText(self.rect(), Qt.AlignCenter, "Bu tarih için ölçüm kaydı bulunamadı.")
             return
-        alt = math.floor(min(degerler) - 2)
+        degerler += [seri["referans"] for seri in self.seriler if sayi_var(seri["referans"])]
+        alt = 0 if self.sifirdan_baslat and min(degerler) >= 0 else math.floor(min(degerler) - 2)
         ust = math.ceil(max(degerler) + 2)
         for adim in range(5):
             y = alan.top() + adim * alan.height() / 4
@@ -211,40 +219,99 @@ class CizgiGrafik(QWidget):
             p.drawLine(QPointF(alan.left(), y), QPointF(alan.right(), y))
             p.setPen(QColor("#83929B"))
             p.drawText(QRectF(0, y - 10, 33, 20), Qt.AlignRight | Qt.AlignVCenter, f"{ust - adim * (ust - alt) / 4:.0f}{self.birim}")
-        konumlar = [QPointF(alan.left() + i * alan.width() / max(1, len(self.noktalar) - 1),
-                           alan.bottom() - (v - alt) / (ust - alt) * alan.height())
-                    if sayi_var(v) else None for i, (_, v) in enumerate(self.noktalar)]
-        yol = QPainterPath()
-        onceki_var = False
-        for konum in konumlar:
-            if konum is None:
-                onceki_var = False
-            else:
-                if onceki_var:
-                    yol.lineTo(konum)
+        def y_degeri(deger):
+            return alan.bottom() - (deger - alt) / (ust - alt) * alan.height()
+
+        adim_genisligi = alan.width() / max(1, len(self.noktalar) - 1)
+        referans_etiketleri = []
+        for seri in self.seriler:
+            cizgiler, parca = [], []
+            for i, deger in enumerate(seri["degerler"]):
+                if sayi_var(deger):
+                    x = alan.center().x() if len(self.noktalar) == 1 else alan.left() + i * adim_genisligi
+                    parca.append(QPointF(x, y_degeri(deger)))
+                elif parca:
+                    cizgiler.append(parca)
+                    parca = []
+            if parca:
+                cizgiler.append(parca)
+            referans = seri["referans"]
+            if sayi_var(referans) and cizgiler:
+                referans_y = y_degeri(referans)
+                for parca in cizgiler:
+                    for a, b in zip(parca, parca[1:]):
+                        self._farki_boya(p, a, b, referans_y)
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor("#596D92"), 1.65, Qt.DashLine))
+                if len(self.seriler) == 1:
+                    p.drawLine(QPointF(alan.left(), referans_y), QPointF(alan.right(), referans_y))
+                    referans_etiketleri.append((alan.right(), referans_y, f"Referans {referans:.1f}{self.birim}"))
                 else:
-                    yol.moveTo(konum)
-                onceki_var = True
-        p.setPen(QPen(QColor("#159D91"), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPath(yol)
-        # Tek başına kalan dakika da görünür; eksik aralıkların üstünden çizgi geçmez.
-        for i, konum in enumerate(konumlar):
-            if konum is not None and (i == 0 or konumlar[i - 1] is None) and (i == len(konumlar) - 1 or konumlar[i + 1] is None):
-                p.drawEllipse(konum, 3, 3)
+                    for parca in cizgiler:
+                        sol = max(alan.left(), parca[0].x() - 6)
+                        sag = min(alan.right(), parca[-1].x() + 6)
+                        p.drawLine(QPointF(sol, referans_y), QPointF(sag, referans_y))
+                    referans_etiketleri.append((sag, referans_y, f"#{seri['baseline_id']} · {referans:.1f}{self.birim}"))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor("#159D91"), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            for parca in cizgiler:
+                if len(parca) == 1:
+                    p.drawEllipse(parca[0], 3, 3)
+                else:
+                    p.drawPolyline(QPolygonF(parca))
         adim_sayisi = min(5, len(self.noktalar))
         p.setPen(QColor("#83929B"))
         for i in range(adim_sayisi):
             index = round(i * (len(self.noktalar) - 1) / max(1, adim_sayisi - 1))
-            x = alan.left() + index * alan.width() / max(1, len(self.noktalar) - 1)
+            x = alan.center().x() if len(self.noktalar) == 1 else alan.left() + index * adim_genisligi
             p.drawText(QRectF(x - 25, alan.bottom() + 12, 50, 20), Qt.AlignCenter, self.noktalar[index][0])
+        p.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+        yerlesenler = []
+        for x, y, metin in referans_etiketleri:
+            genislik = p.fontMetrics().horizontalAdvance(metin) + 14
+            kutu = QRectF(min(max(alan.left(), x - genislik), alan.right() - genislik),
+                           y - 23 if y - 23 >= alan.top() else y + 4, genislik, 19)
+            while any(kutu.intersects(onceki) for onceki in yerlesenler):
+                if kutu.x() - genislik - 5 < alan.left():
+                    break
+                kutu.translate(-genislik - 5, 0)
+            p.setPen(QPen(QColor("#D6E0EF"), 1))
+            p.setBrush(QColor("#F5F8FD"))
+            p.drawRoundedRect(kutu, 5, 5)
+            p.setPen(QColor("#394E73"))
+            p.drawText(kutu, Qt.AlignCenter, metin)
+            yerlesenler.append(kutu)
+
+    @staticmethod
+    def _farki_boya(p, a, b, y):
+        if (a.y() - y) * (b.y() - y) < 0:
+            x = a.x() + (b.x() - a.x()) * (y - a.y()) / (b.y() - a.y())
+            kesisim = QPointF(x, y)
+            araliklar = ((a, kesisim), (kesisim, b))
+        else:
+            araliklar = ((a, b),)
+        p.setPen(Qt.NoPen)
+        for ilk, son in araliklar:
+            p.setBrush(QColor(222, 151, 82, 46) if (ilk.y() + son.y()) / 2 < y
+                       else QColor(36, 146, 154, 42))
+            p.drawPolygon(QPolygonF([ilk, son, QPointF(son.x(), y), QPointF(ilk.x(), y)]))
 
     def mouseMoveEvent(self, olay):
         if self.noktalar and self._alan().contains(QPointF(olay.pos())):
             oran = (olay.x() - self._alan().left()) / self._alan().width()
             sira = max(0, min(len(self.noktalar) - 1, round(oran * (len(self.noktalar) - 1))))
-            saat, deger = self.noktalar[sira]
-            metin = f"{deger:.1f}{self.birim}" if sayi_var(deger) else "Ölçüm yok"
-            QToolTip.showText(olay.globalPos(), f"{saat}  ·  {metin}", self)
+            saat = self.noktalar[sira][0]
+            satirlar = []
+            for seri in self.seriler:
+                deger = seri["degerler"][sira]
+                if not sayi_var(deger):
+                    continue
+                metin = f"{deger:.1f}{self.birim}"
+                referans = seri["referans"]
+                if sayi_var(referans):
+                    metin += f" · Referans #{seri['baseline_id']} {referans:.1f}{self.birim} · Fark {deger - referans:+.1f}{self.birim}"
+                satirlar.append(metin)
+            QToolTip.showText(olay.globalPos(), "\n".join([saat, *(satirlar or ["Ölçüm yok"])]), self)
         else:
             QToolTip.hideText()
 

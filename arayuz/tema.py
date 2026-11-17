@@ -32,6 +32,42 @@ QLineEdit, QDateEdit, QComboBox { background: white; border: 1px solid #DDE6E9; 
 QLineEdit:focus, QDateEdit:focus, QComboBox:focus { border-color: #159D91; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView { background: white; selection-background-color: #E7F5F1; selection-color: #172F3C; border: 1px solid #DDE6E9; padding: 5px; }
+QFrame#kart[gecmisSecimleri='true'] { border-color: #D9E6E7; }
+QLabel#gecmisAlanAdi { color: #536E75; font-size: 10px; font-weight: 700; }
+QDateEdit#gecmisTarih, QComboBox#gecmisOlcum {
+    background: #F7FBFA; border: 1px solid #D6E5E5; border-radius: 10px;
+    padding: 3px 34px 3px 10px; font-weight: 600;
+}
+QDateEdit#gecmisTarih { padding-right: 3px; }
+QDateEdit#gecmisTarih:hover, QComboBox#gecmisOlcum:hover { border-color: #8AC5BE; background: #F0F9F7; }
+QDateEdit#gecmisTarih:focus, QComboBox#gecmisOlcum:focus { border-color: #159D91; background: white; }
+QDateEdit#gecmisTarih::drop-down, QComboBox#gecmisOlcum::drop-down {
+    subcontrol-origin: padding; subcontrol-position: top right; width: 30px;
+    background: #EAF5F3; border: none; border-left: 1px solid #D6E5E5;
+    border-top-right-radius: 9px; border-bottom-right-radius: 9px;
+}
+QDateEdit#gecmisTarih QLineEdit { border: none; background: transparent; padding: 0; }
+QDateEdit#gecmisTarih::down-arrow, QComboBox#gecmisOlcum::down-arrow { image: none; }
+QComboBox#gecmisOlcum { combobox-popup: 0; }
+QComboBox#gecmisOlcum QAbstractItemView {
+    background: white; border: 1px solid #C9DEDE; border-radius: 8px; padding: 5px; outline: 0;
+    selection-background-color: #DFF4EF; selection-color: #0D5F58;
+}
+QComboBox#gecmisOlcum QAbstractItemView::item { min-height: 29px; padding: 3px 9px; border-radius: 5px; }
+QComboBox#gecmisOlcum QAbstractItemView::item:hover { background: #EDF8F6; color: #172F3C; }
+QComboBox#gecmisOlcum QAbstractItemView::item:selected { background: #DFF4EF; color: #0D5F58; }
+QCalendarWidget#gecmisTakvim { background: white; }
+QCalendarWidget#gecmisTakvim QWidget#qt_calendar_navigationbar { background: #153D47; }
+QCalendarWidget#gecmisTakvim QToolButton {
+    color: white; background: #153D47; border: 0; padding: 5px 7px; font-weight: 600;
+}
+QCalendarWidget#gecmisTakvim QToolButton:hover { background: #235661; }
+QCalendarWidget#gecmisTakvim QToolButton#qt_calendar_prevmonth,
+QCalendarWidget#gecmisTakvim QToolButton#qt_calendar_nextmonth { font-size: 18px; min-width: 24px; padding: 0; }
+QCalendarWidget#gecmisTakvim QMenu { background: white; color: #172F3C; selection-background-color: #DFF4EF; }
+QCalendarWidget#gecmisTakvim QAbstractItemView { background: white; selection-background-color: #137D73; selection-color: white; outline: 0; }
+QPushButton#gecmisYenile { background: #EEF7F5; color: #0D6B62; border-color: #D1E5E1; }
+QPushButton#gecmisYenile:hover { background: #E0F2ED; border-color: #A6D3CC; }
 QScrollArea { background: transparent; border: none; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { width: 7px; background: transparent; margin: 2px; }

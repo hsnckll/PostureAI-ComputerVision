@@ -198,12 +198,16 @@ class AnaPencere(QMainWindow):
     @pyqtSlot(str)
     def _veri_durumunu_guncelle(self, kanal):
         if self.sayfa_yigini.currentWidget() is self.sayfalar["yapay_zeka"]:
-            if kanal not in ("sohbet", "baglanti", "tum"):
+            if kanal not in ("sohbet", "sohbet_listesi", "baglanti", "tum"):
                 return
             durum, aciklama = self.veri_kaynagi.durum_al("sohbet")
             if not self.veri_kaynagi.baglantilar["asistan"]:
                 metin = "Asistan ayarı eksik" if durum == "hata" else "Bağlantı bekleniyor"
-            elif self.veri_kaynagi.sohbet_bekleniyor or self.veri_kaynagi.sohbet_islem_suruyor:
+            elif self.veri_kaynagi.sohbet_depo_isleniyor:
+                metin = "Sohbetler yükleniyor"
+            elif self.veri_kaynagi.durum_al("sohbet_listesi")[0] == "hata":
+                metin = "Sohbetler okunamadı"
+            elif self.veri_kaynagi.sohbet_bekleniyor:
                 metin = "Yanıt hazırlanıyor"
             else:
                 metin = "Yanıt alınamadı" if durum == "hata" else "Asistan hazır"
@@ -267,7 +271,8 @@ class AnaPencere(QMainWindow):
         beklenenler = []
         for ad, sayfa in (("asistan_baglantisi", "yapay_zeka"), ("genel_bakis_baglantisi", "genel"),
                           ("gecmis_baglantisi", "gecmis"), ("rapor_baglantisi", "raporlar"),
-                          ("referans_deneyi", "kalibrasyon"), ("canli_baseline", "kalibrasyon")):
+                          ("referans_deneyi", "kalibrasyon"), ("canli_baseline", "kalibrasyon"),
+                          ("canli_izleme", "genel")):
             baglanti = getattr(self, ad, None)
             if baglanti is not None and not baglanti.kapat():
                 beklenenler.append(sayfa)
