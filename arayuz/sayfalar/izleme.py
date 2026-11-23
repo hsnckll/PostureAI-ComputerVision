@@ -5,13 +5,15 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
 from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, UyarlanirIzgara, dugme,
                               etiket, ikon, deger_yazisi, sure_yazisi, sayi_var)
-from goruntu_isleme.yan_durus import FILTRE_ADLARI
+from goruntu_isleme.biyomekanik_durus import HASSASIYET_PROFILLERI, VARSAYILAN_PROFIL
+from goruntu_isleme.yan_durus import FILTRE_ADLARI, ORTANCA_ONE_EURO
 
 
 class GenelBakisSayfasi(QWidget):
     """Veri kaynağını gösterir; kamera veya ölçüm motoru çalıştırmaz."""
     sayfa_istegi = pyqtSignal(str)
     izleme_istegi = pyqtSignal(bool) # İçindeki bool, başlatma mı yoksa durdurma mı istendiğini taşıyor
+    profil_istegi = pyqtSignal(str)
     yenile_istegi = pyqtSignal()
 
     def __init__(self, veri_kaynagi, parent=None):
@@ -30,6 +32,20 @@ class GenelBakisSayfasi(QWidget):
         self.yenile_dugmesi.setToolTip("Bugünün kayıtlarını veritabanından yeniden oku.")
         self.yenile_dugmesi.clicked.connect(self.yenile_istegi.emit)
         ust_satir.addWidget(self.yenile_dugmesi)
+        self.hassasiyet_secimi = QComboBox()
+        self.hassasiyet_secimi.setAccessibleName("Duruş hassasiyet profili")
+        for anahtar, (ad, e) in HASSASIYET_PROFILLERI.items():
+            self.hassasiyet_secimi.addItem(f"Hassasiyet: {ad}", anahtar)
+        self.hassasiyet_secimi.setCurrentIndex(
+            max(0, self.hassasiyet_secimi.findData(VARSAYILAN_PROFIL))
+        )
+        self.hassasiyet_secimi.setToolTip(
+            "Yol A hassasiyet profili · Sıkı (6°/8°/12°/10°) · Dengeli (7°/10°/15°/12°) · Esnek (9°/12°/18°/18°)"
+        )
+        self.hassasiyet_secimi.currentIndexChanged.connect(
+            lambda: self.profil_istegi.emit(self.hassasiyet_secimi.currentData())
+        )
+        ust_satir.addWidget(self.hassasiyet_secimi)
         self.izleme_dugmesi = dugme("İzlemeyi başlat", birincil=True)
         self.izleme_dugmesi.clicked.connect(self._izleme_iste)
         ust_satir.addWidget(self.izleme_dugmesi)
@@ -220,7 +236,14 @@ class GenelBakisSayfasi(QWidget):
                                          if gunluk_hazir else "Günlük özet henüz yüklenmedi.")
         metin = {"veri_yok": "Ölçüm bekleniyor", "yukleniyor": "Veriler yükleniyor…",
                  "hata": "Ölçüm verisi alınamadı", "hazir": ozet["durus_durumu"] or "Ölçüm bekleniyor"}
-        self.olcum_durumu_etiketi.setText(metin[durum])
+        durum_metni = metin[durum]
+        self.olcum_durumu_etiketi.setText(durum_metni)
+        ton = ("turkuaz" if durum_metni == "Referansa yakın" else
+               "sari" if durum_metni == "Referanstan sapma" else "gri")
+        if self.olcum_durumu_etiketi.property("rozet") != ton:
+            self.olcum_durumu_etiketi.setProperty("rozet", ton)
+            self.olcum_durumu_etiketi.style().unpolish(self.olcum_durumu_etiketi)
+            self.olcum_durumu_etiketi.style().polish(self.olcum_durumu_etiketi)
         self.analiz_aciklamasi.setText(aciklama or ("Son gelen ölçümler gösteriliyor." if hazir else "Henüz ölçüm alınmadı."))
         if olcum_dbden and hazir:
             metin = ("Veritabanındaki son ölçüm · " + olcum_zamani.strftime("%d.%m.%Y %H:%M:%S")
@@ -231,7 +254,7 @@ class GenelBakisSayfasi(QWidget):
             self.izleme_dugmesi.setText("Durduruluyor…" if ozet["izleme_aktif"] else "Başlatılıyor…")
         else:
             self.izleme_dugmesi.setText("İzlemeyi durdur" if ozet["izleme_aktif"] else "İzlemeyi başlat")
-        self.izleme_dugmesi.setToolTip("Kayıtlı 2B referansla canlı izleme ve SQL kaydı.")
+        self.izleme_dugmesi.setToolTip("Yol A (yönlü biyomekanik + 3 sırt noktası) ile canlı izleme ve SQL kaydı.")
 
 
 class KameraDuzeniSemasi(QWidget):
@@ -254,10 +277,9 @@ class KameraDuzeniSemasi(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#F3F8F7"))
         p.drawRoundedRect(QRectF(self.rect()), 14, 14)
-        merkez = QPointF(genislik / 2, yukseklik * 0.6)
+        merkez = QPointF(genislik / 2, yukseklik * 0.48)
         konumlar = [(QPointF(genislik * 0.16, merkez.y()), "Sol kamera", self.kamera_durumlari.get("sol")),
-                    (QPointF(genislik * 0.84, merkez.y()), "Sağ kamera", self.kamera_durumlari.get("sag")),
-                    (QPointF(genislik / 2, 49), "Ön kamera", self.kamera_durumlari.get("on"))]
+                    (QPointF(genislik * 0.84, merkez.y()), "Sağ kamera", self.kamera_durumlari.get("sag"))]
         p.setPen(QPen(QColor("#C8DDDA"), 1, Qt.DashLine))
         for konum, _, _ in konumlar:
             p.drawLine(konum, merkez)
@@ -317,6 +339,9 @@ class KalibrasyonSayfasi(QWidget):
         for yontem, ad in FILTRE_ADLARI.items():
             self.referans_yontemi.addItem(f"2B · {ad}", yontem)
         self.referans_yontemi.addItem("Ortak 3B (deneysel)", "baslat")
+        self.referans_yontemi.setCurrentIndex(
+            max(0, self.referans_yontemi.findData(ORTANCA_ONE_EURO))
+        )
         kart.icerik.addWidget(self.referans_yontemi)
         self.referans_acisi_etiketi = etiket("—", "deger")
         kart.icerik.addWidget(self.referans_acisi_etiketi)
@@ -350,6 +375,7 @@ class KalibrasyonSayfasi(QWidget):
                 self.kamera_kartlari_duzeni.takeAt(0).widget().deleteLater()
             durum, aciklama = self.veri_kaynagi.durum_al("kamera")
             kameralar = self.veri_kaynagi.kameralari_al() if durum == "hazir" else []
+            kameralar = [kamera for kamera in kameralar if kamera.get("anahtar") in ("sol", "sag")]
             self.kamera_semasi.veri_ayarla(kameralar)
             if not kameralar:
                 mesaj = {"veri_yok": "Henüz kamera bilgisi gelmedi.",
@@ -366,7 +392,7 @@ class KalibrasyonSayfasi(QWidget):
                     metin = kamera.get("durum") or ("Aktif" if aktif is True else "Bağlı değil" if aktif is False else "Durum bilinmiyor")
                     kart.icerik.addWidget(Rozet(metin, "turkuaz" if aktif is True else "gri"))
                     kartlar.append(kart)
-                self.kamera_kartlari_duzeni.addWidget(UyarlanirIzgara(kartlar, en_fazla_sutun=3, en_az_genislik=205))
+                self.kamera_kartlari_duzeni.addWidget(UyarlanirIzgara(kartlar, en_fazla_sutun=2, en_az_genislik=205))
         durum, aciklama = self.veri_kaynagi.durum_al("referans")
         referans = self.veri_kaynagi.referans_al() if durum == "hazir" else None
         ilerleme = self.veri_kaynagi.referans_ilerlemesi_al()
@@ -380,7 +406,9 @@ class KalibrasyonSayfasi(QWidget):
                 for taraf, ad in (("sol", "Sol"), ("sag", "Sağ")):
                     bas = deger_yazisi(yanlar[taraf].get("bas_govde_acisi"), "°", 1)
                     govde = deger_yazisi(yanlar[taraf].get("govde_acisi"), "°", 1)
-                    ayrinti += f"\n{ad} baş–gövde {bas} · gövde {govde}"
+                    sirt = yanlar[taraf].get("sirt_ovallik_acisi")
+                    sirt_ek = f" · sırt {deger_yazisi(sirt, '°', 1)}" if sayi_var(sirt) else ""
+                    ayrinti += f"\n{ad} baş–gövde {bas} · gövde {govde}{sirt_ek}"
             if sayi_var(referans.get("aci_toleransi")):
                 ayrinti += f"\nAçı toleransı: {deger_yazisi(referans['aci_toleransi'], '°', 1)}"
         self.referans_ayrintisi.setText(ayrinti)

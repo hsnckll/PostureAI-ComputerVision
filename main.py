@@ -55,6 +55,7 @@ def main():
     pencere.canli_baseline.kapatmaya_hazir.connect(pencere.close)
     pencere.canli_izleme = CanliIzlemeBaglantisi(pencere)
     pencere.izleme_istegi.connect(pencere.canli_izleme.istek)
+    pencere.sayfalar["genel"].profil_istegi.connect(pencere.canli_izleme.profili_ayarla)
     pencere.canli_izleme.kapatmaya_hazir.connect(pencere.close)
     pencere.show()
     if "--kadraj-deneyi" in sys.argv or "--baseline-deneyi" in sys.argv:
