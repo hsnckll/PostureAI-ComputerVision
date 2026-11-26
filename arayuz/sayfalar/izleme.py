@@ -6,6 +6,7 @@ from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QProgressBar, QSizeP
 from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, UyarlanirIzgara, dugme,
                               etiket, ikon, deger_yazisi, sure_yazisi, sayi_var)
 from goruntu_isleme.biyomekanik_durus import HASSASIYET_PROFILLERI, VARSAYILAN_PROFIL
+from goruntu_isleme.uyari_motoru import UYARI_SURELERI_DK, VARSAYILAN_UYARI_DK
 from goruntu_isleme.yan_durus import FILTRE_ADLARI, ORTANCA_ONE_EURO
 
 
@@ -14,6 +15,8 @@ class GenelBakisSayfasi(QWidget):
     sayfa_istegi = pyqtSignal(str)
     izleme_istegi = pyqtSignal(bool) # İçindeki bool, başlatma mı yoksa durdurma mı istendiğini taşıyor
     profil_istegi = pyqtSignal(str)
+    uyari_suresi_istegi = pyqtSignal(int)
+    bildirim_test_istegi = pyqtSignal()
     yenile_istegi = pyqtSignal()
 
     def __init__(self, veri_kaynagi, parent=None):
@@ -163,16 +166,90 @@ class GenelBakisSayfasi(QWidget):
     def _uyari_kurali_karti(self):
         kart = Kart()
         satir = QHBoxLayout()
-        sayi = etiket("05", "deger")
-        sayi.setStyleSheet("color: #159D91; font-size: 34px; font-weight: 600;")
-        satir.addWidget(sayi)
+        self.uyari_dakika_etiketi = etiket(f"{VARSAYILAN_UYARI_DK:02d}", "deger")
+        self.uyari_dakika_etiketi.setStyleSheet("color: #159D91; font-size: 34px; font-weight: 600;")
+        satir.addWidget(self.uyari_dakika_etiketi)
         satir.addSpacing(12)
         aciklama = QVBoxLayout()
+        aciklama.setSpacing(6)
         aciklama.addWidget(etiket("Küçük hareketlere alan, uzun sapmalara hatırlatma.", "alt_baslik"))
-        aciklama.addWidget(etiket("Planlanan kural: kişisel referanstan sapma kesintisiz 5 dakika sürerse hatırlatma gösterilir. Uyarı motoru henüz bağlı değil.", "ikincil"))
+        self.uyari_kurali_aciklamasi = etiket(self._varsayilan_uyari_metni(VARSAYILAN_UYARI_DK), "ikincil")
+        aciklama.addWidget(self.uyari_kurali_aciklamasi)
+        self.uyari_ilerleme_cubugu = QProgressBar()
+        self.uyari_ilerleme_cubugu.setRange(0, 100)
+        self.uyari_ilerleme_cubugu.setValue(0)
+        self.uyari_ilerleme_cubugu.setTextVisible(False)
+        self.uyari_ilerleme_cubugu.setFixedHeight(6)
+        self.uyari_ilerleme_cubugu.hide()
+        aciklama.addWidget(self.uyari_ilerleme_cubugu)
         satir.addLayout(aciklama, 1)
+        kontroller = QHBoxLayout()
+        kontroller.setSpacing(8)
+        self.uyari_suresi_secimi = QComboBox()
+        self.uyari_suresi_secimi.setAccessibleName("Hatırlatma süresi")
+        for dk in UYARI_SURELERI_DK:
+            self.uyari_suresi_secimi.addItem(f"Uyarı: {dk} dk", dk)
+        self.uyari_suresi_secimi.setCurrentIndex(
+            max(0, self.uyari_suresi_secimi.findData(VARSAYILAN_UYARI_DK))
+        )
+        self.uyari_suresi_secimi.setToolTip(
+            "Biriken kambur/sapma süresi bu eşiğe ulaşınca Windows bildirimi gönderilir (5 sn kısa toparlanma tamponu, 30 sn donma koruması)."
+        )
+        self.uyari_suresi_secimi.currentIndexChanged.connect(self._uyari_suresi_degisti)
+        kontroller.addWidget(self.uyari_suresi_secimi)
+        self.bildirim_test_dugmesi = dugme("Bildirimi dene")
+        self.bildirim_test_dugmesi.setToolTip("Windows sağ-alt bildirimini ve sesini test et (veritabanına kayıt eklemez).")
+        self.bildirim_test_dugmesi.clicked.connect(self.bildirim_test_istegi.emit)
+        kontroller.addWidget(self.bildirim_test_dugmesi)
+        satir.addLayout(kontroller)
         kart.icerik.addLayout(satir)
         return kart
+
+    @staticmethod
+    def _varsayilan_uyari_metni(dakika):
+        return (
+            f"Aktif kural: {dakika} dakika biriken sapmada Windows bildirimi gönderilir "
+            "(5 sn kısa toparlanma tamponu, 30 sn kadraj donma koruması)."
+        )
+
+    def _uyari_suresi_degisti(self):
+        dakika = int(self.uyari_suresi_secimi.currentData())
+        self.uyari_dakika_etiketi.setText(f"{dakika:02d}")
+        if not self.veri_kaynagi.ozet_al().get("uyari_durumu"):
+            self.uyari_kurali_aciklamasi.setText(self._varsayilan_uyari_metni(dakika))
+        self.uyari_suresi_istegi.emit(dakika)
+
+    def _uyari_kartini_guncelle(self, uyari_durumu):
+        secili_dk = int(self.uyari_suresi_secimi.currentData())
+        if not uyari_durumu or uyari_durumu.get("durum") == "bekliyor":
+            self.uyari_dakika_etiketi.setText(f"{secili_dk:02d}")
+            self.uyari_kurali_aciklamasi.setText(self._varsayilan_uyari_metni(secili_dk))
+            self.uyari_ilerleme_cubugu.setValue(0)
+            self.uyari_ilerleme_cubugu.hide()
+            return
+        durum = uyari_durumu["durum"]
+        kova_s = uyari_durumu["kova_s"]
+        esik_s = uyari_durumu["esik_s"]
+        yuzde = uyari_durumu["yuzde"]
+        self.uyari_dakika_etiketi.setText(f"{int(uyari_durumu['dakika']):02d}")
+        if durum == "birikiyor":
+            metin = f"Sapma birikiyor: {kova_s:.0f} / {esik_s:.0f} sn · 5 sn+ dik duruşta temizlenmeye başlar."
+        elif durum == "tampon":
+            metin = (f"Kısa dik duruş ({uyari_durumu['normal_s']:.0f} / {uyari_durumu['normal_tampon_s']:.0f} sn) · "
+                     f"sayaç {kova_s:.0f} / {esik_s:.0f} sn’de bekliyor.")
+        elif durum == "toparlaniyor":
+            metin = f"Toparlanıyor · sapma yükü temizleniyor ({kova_s:.0f} / {esik_s:.0f} sn)."
+        elif durum == "donduruldu":
+            kalan = max(0.0, uyari_durumu["donma_siniri_s"] - uyari_durumu["kesinti_s"])
+            metin = f"Ölçüm kesildi · sayaç {kova_s:.0f} / {esik_s:.0f} sn’de donduruldu (kalan bekleme {kalan:.0f} sn)."
+        elif durum == "soguma":
+            metin = (f"Hatırlatma gönderildi · tekrar uyarı için soğuma {uyari_durumu['soguma_kalan_s']:.0f} sn "
+                     "(dik durulunca sıfırlanır).")
+        else:
+            metin = self._varsayilan_uyari_metni(secili_dk)
+        self.uyari_kurali_aciklamasi.setText(metin)
+        self.uyari_ilerleme_cubugu.setValue(yuzde)
+        self.uyari_ilerleme_cubugu.setVisible(yuzde > 0 or durum in ("donduruldu", "soguma"))
 
     def _izleme_iste(self):
         aktif = self.veri_kaynagi.ozet_al()["izleme_aktif"]
@@ -255,6 +332,7 @@ class GenelBakisSayfasi(QWidget):
         else:
             self.izleme_dugmesi.setText("İzlemeyi durdur" if ozet["izleme_aktif"] else "İzlemeyi başlat")
         self.izleme_dugmesi.setToolTip("Yol A (yönlü biyomekanik + 3 sırt noktası) ile canlı izleme ve SQL kaydı.")
+        self._uyari_kartini_guncelle(ozet.get("uyari_durumu") if ozet["izleme_aktif"] else None)
 
 
 class KameraDuzeniSemasi(QWidget):

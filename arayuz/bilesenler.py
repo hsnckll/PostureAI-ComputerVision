@@ -1,6 +1,7 @@
 """Sayfaların paylaştığı küçük, yeniden kullanılabilir PyQt5 bileşenleri."""
 
 import math
+from itertools import groupby
 from PyQt5.QtCore import QByteArray, QPointF, QRectF, QSize, Qt
 from PyQt5.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
 from PyQt5.QtSvg import QSvgRenderer
@@ -181,6 +182,7 @@ class CizgiGrafik(QWidget):
         super().__init__()
         self.noktalar = []
         self.seriler = []
+        self.bos_araliklar = []
         self.birim = "°"
         self.sifirdan_baslat = False
         self.setMinimumHeight(240)
@@ -190,6 +192,13 @@ class CizgiGrafik(QWidget):
     def veri_ayarla(self, noktalar, birim="°", seriler=None, *, sifirdan_baslat=False):
         self.noktalar = list(noktalar)
         self.seriler = list(seriler or [])
+        self.bos_araliklar.clear()
+        sira = 0
+        for gecerli, grup in groupby(self.noktalar, key=lambda nokta: sayi_var(nokta[1])):
+            son = sira + sum(1 for _ in grup)
+            if not gecerli:
+                self.bos_araliklar.append((sira, son - 1))
+            sira = son
         if self.noktalar and not self.seriler:
             self.seriler = [{"referans": None, "baseline_id": None,
                              "degerler": [deger for _, deger in self.noktalar]}]
@@ -213,6 +222,8 @@ class CizgiGrafik(QWidget):
         degerler += [seri["referans"] for seri in self.seriler if sayi_var(seri["referans"])]
         alt = 0 if self.sifirdan_baslat and min(degerler) >= 0 else math.floor(min(degerler) - 2)
         ust = math.ceil(max(degerler) + 2)
+        adim_genisligi = alan.width() / max(1, len(self.noktalar) - 1)
+        self._bos_araliklari_ciz(p, alan, adim_genisligi)
         for adim in range(5):
             y = alan.top() + adim * alan.height() / 4
             p.setPen(QPen(QColor("#E7EEF0"), 1, Qt.DashLine))
@@ -222,7 +233,6 @@ class CizgiGrafik(QWidget):
         def y_degeri(deger):
             return alan.bottom() - (deger - alt) / (ust - alt) * alan.height()
 
-        adim_genisligi = alan.width() / max(1, len(self.noktalar) - 1)
         referans_etiketleri = []
         for seri in self.seriler:
             cizgiler, parca = [], []
@@ -282,6 +292,26 @@ class CizgiGrafik(QWidget):
             p.drawText(kutu, Qt.AlignCenter, metin)
             yerlesenler.append(kutu)
 
+    def _bos_araliklari_ciz(self, p, alan, adim_genisligi):
+        p.save()
+        p.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+        metin = "Ölçüm yok"
+        etiket_genisligi = p.fontMetrics().horizontalAdvance(metin) + 20
+        for ilk, son in self.bos_araliklar:
+            sol = max(alan.left(), alan.left() + (ilk - 0.5) * adim_genisligi)
+            sag = min(alan.right(), alan.left() + (son + 0.5) * adim_genisligi)
+            bant = QRectF(sol, alan.top(), sag - sol, alan.height())
+            p.fillRect(bant, QColor("#F2F5F6"))
+            if bant.width() >= etiket_genisligi + 16:
+                etiket = QRectF(bant.center().x() - etiket_genisligi / 2,
+                                 bant.top() + 10, etiket_genisligi, 23)
+                p.setBrush(QColor("#E7EDF0"))
+                p.setPen(Qt.NoPen)
+                p.drawRoundedRect(etiket, 6, 6)
+                p.setPen(QColor("#465C67"))
+                p.drawText(etiket, Qt.AlignCenter, metin)
+        p.restore()
+
     @staticmethod
     def _farki_boya(p, a, b, y):
         if (a.y() - y) * (b.y() - y) < 0:
@@ -301,6 +331,13 @@ class CizgiGrafik(QWidget):
             oran = (olay.x() - self._alan().left()) / self._alan().width()
             sira = max(0, min(len(self.noktalar) - 1, round(oran * (len(self.noktalar) - 1))))
             saat = self.noktalar[sira][0]
+            if not sayi_var(self.noktalar[sira][1]):
+                for ilk, son in self.bos_araliklar:
+                    if ilk <= sira <= son:
+                        if ilk != son:
+                            saat = f"{self.noktalar[ilk][0]} – {self.noktalar[son][0]}"
+                        QToolTip.showText(olay.globalPos(), f"{saat}\nÖlçüm yok", self)
+                        return
             satirlar = []
             for seri in self.seriler:
                 deger = seri["degerler"][sira]
