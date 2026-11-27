@@ -1,10 +1,13 @@
 """Genel bakış ve referans ekranları; yeni veri geldikçe alanlarını günceller."""
 
+import math
+
 from PyQt5.QtCore import QDate, QLocale, QPointF, QRectF, Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QColor, QFont, QPainter, QPen
-from PyQt5.QtWidgets import QComboBox, QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
-from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, UyarlanirIzgara, dugme,
+from PyQt5.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PyQt5.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout, QWidget
+from arayuz.bilesenler import (EsnekSatir, Kart, Rozet, SecimKutusu, UyarlanirIzgara, dugme,
                               etiket, ikon, deger_yazisi, sure_yazisi, sayi_var)
+from arayuz.kalibrasyon_rehberi import KalibrasyonRehberiPenceresi
 from goruntu_isleme.biyomekanik_durus import HASSASIYET_PROFILLERI, VARSAYILAN_PROFIL
 from goruntu_isleme.uyari_motoru import UYARI_SURELERI_DK, VARSAYILAN_UYARI_DK
 from goruntu_isleme.yan_durus import FILTRE_ADLARI, ORTANCA_ONE_EURO
@@ -35,7 +38,7 @@ class GenelBakisSayfasi(QWidget):
         self.yenile_dugmesi.setToolTip("Bugünün kayıtlarını veritabanından yeniden oku.")
         self.yenile_dugmesi.clicked.connect(self.yenile_istegi.emit)
         ust_satir.addWidget(self.yenile_dugmesi)
-        self.hassasiyet_secimi = QComboBox()
+        self.hassasiyet_secimi = SecimKutusu()
         self.hassasiyet_secimi.setAccessibleName("Duruş hassasiyet profili")
         for anahtar, (ad, e) in HASSASIYET_PROFILLERI.items():
             self.hassasiyet_secimi.addItem(f"Hassasiyet: {ad}", anahtar)
@@ -185,7 +188,7 @@ class GenelBakisSayfasi(QWidget):
         satir.addLayout(aciklama, 1)
         kontroller = QHBoxLayout()
         kontroller.setSpacing(8)
-        self.uyari_suresi_secimi = QComboBox()
+        self.uyari_suresi_secimi = SecimKutusu()
         self.uyari_suresi_secimi.setAccessibleName("Hatırlatma süresi")
         for dk in UYARI_SURELERI_DK:
             self.uyari_suresi_secimi.addItem(f"Uyarı: {dk} dk", dk)
@@ -336,57 +339,342 @@ class GenelBakisSayfasi(QWidget):
 
 
 class KameraDuzeniSemasi(QWidget):
-    """Kamera kalibrasyonundan bağımsız, şematik üstten görünüm."""
+    """Üstten görünüm kamera yerleşimi: tahmini 3B konum varsa onu, yoksa varsayılan şemayı çizer."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.kamera_durumlari = {}
-        self.setMinimumHeight(270)
+        self.yerlesim = None
+        self.setMinimumHeight(310)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.setAccessibleName("Planlanan kamera yerleşimi, üstten görünüm")
+        self.setAccessibleName("Kamera yerleşimi, üstten görünüm")
 
-    def veri_ayarla(self, kameralar):
+    def veri_ayarla(self, kameralar, yerlesim=None):
         self.kamera_durumlari = {k.get("anahtar"): k.get("aktif") for k in kameralar}
+        self.yerlesim = yerlesim
         self.update()
+
+    @staticmethod
+    def _taraf_rengi(aktif):
+        return "#159D91" if aktif is True else "#B88B3B" if aktif is False else "#5E747E"
+
+    @staticmethod
+    def _yazi_tipi(punto, kalin=False):
+        font = QFont("Segoe UI")
+        font.setPointSizeF(float(punto))
+        if kalin:
+            font.setWeight(QFont.DemiBold)
+        return font
+
+    def _etiket_kapsulu_ciz(self, p, merkez, metin, *, arka="#FFFFFF", kenar="#C8DDDA", yazi="#234149", punto=8.5, kalin=True):
+        font = self._yazi_tipi(punto, kalin)
+        p.setFont(font)
+        fm = QFontMetricsF(font)
+        tw = fm.horizontalAdvance(metin)
+        th = fm.height()
+        w = tw + 14.0
+        h = th + 6.0
+        x = max(8.0, min(self.width() - w - 8.0, merkez.x() - w / 2.0))
+        y = max(28.0, min(self.height() - h - 32.0, merkez.y() - h / 2.0))
+        kutu = QRectF(x, y, w, h)
+        p.setPen(QPen(QColor(kenar), 1.0))
+        p.setBrush(QColor(arka))
+        p.drawRoundedRect(kutu, h / 2.0, h / 2.0)
+        p.setPen(QColor(yazi))
+        p.drawText(kutu, Qt.AlignCenter, metin)
+        return kutu
+
+    def _kullanici_ciz(self, p, merkez, *, ok_goster=True):
+        # Dış halka ve kişi simgesi
+        p.setPen(QPen(QColor("#D6E8E4"), 1.2))
+        p.setBrush(QColor(21, 157, 145, 18))
+        p.drawEllipse(merkez, 33.0, 33.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#159D91"))
+        p.drawEllipse(merkez, 22.0, 22.0)
+        p.setPen(QPen(QColor("#FFFFFF"), 1.9))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(merkez.x(), merkez.y() - 5.5), 5.2, 5.2)
+        p.drawArc(QRectF(merkez.x() - 10.0, merkez.y() + 2.0, 20.0, 14.5), 0, 180 * 16)
+        if ok_goster:
+            # Kullanıcının baktığı ön yönü (monitör tarafı) gösteren küçük ok
+            ok = QPolygonF([
+                QPointF(merkez.x(), merkez.y() - 40.0),
+                QPointF(merkez.x() - 5.5, merkez.y() - 32.5),
+                QPointF(merkez.x() + 5.5, merkez.y() - 32.5),
+            ])
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#159D91"))
+            p.drawPolygon(ok)
+
+    def _kamera_ikonu_ciz(self, p, konum, bakis_x, bakis_y, renk):
+        """Kamerayı gerçek bakış yönüne (ekranda +X sağ, +Y aşağı) döndürerek çizer."""
+        aci_deg = math.degrees(math.atan2(-bakis_y, bakis_x))
+        p.save()
+        p.translate(konum)
+        p.rotate(aci_deg)
+        # Lens konisi (ön yüz)
+        lens = QPolygonF([
+            QPointF(9.0, -5.5),
+            QPointF(16.5, -8.5),
+            QPointF(16.5, 8.5),
+            QPointF(9.0, 5.5),
+        ])
+        p.setPen(QPen(QColor(renk), 1.5))
+        p.setBrush(QColor("#EBF7F5"))
+        p.drawPolygon(lens)
+        # Kamera gövdesi
+        p.setPen(QPen(QColor(renk), 1.8))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRoundedRect(QRectF(-13.0, -10.5, 22.0, 21.0), 5.5, 5.5)
+        # Durum noktası
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(renk))
+        p.drawEllipse(QPointF(-2.0, 0.0), 3.6, 3.6)
+        p.restore()
+
+    def _gorus_konisi_ciz(self, p, konum, bakis_x, bakis_y, fov_deg, uzunluk_px, aktif):
+        merkez_aci = math.atan2(-bakis_y, bakis_x)
+        yari_fov = math.radians(max(28.0, min(95.0, float(fov_deg))) * 0.5)
+        noktalar = [konum]
+        adim = 14
+        for i in range(adim + 1):
+            a = merkez_aci - yari_fov + (2.0 * yari_fov * i / adim)
+            noktalar.append(QPointF(konum.x() + math.cos(a) * uzunluk_px, konum.y() + math.sin(a) * uzunluk_px))
+        dolgu = QColor(21, 157, 145, 24) if aktif is not False else QColor(184, 139, 59, 20)
+        kenar = QColor(21, 157, 145, 72) if aktif is not False else QColor(184, 139, 59, 68)
+        p.setPen(Qt.NoPen)
+        p.setBrush(dolgu)
+        p.drawPolygon(QPolygonF(noktalar))
+        # İki yan görüş sınırı
+        p.setPen(QPen(kenar, 1.0, Qt.DashLine))
+        p.drawLine(konum, noktalar[1])
+        p.drawLine(konum, noktalar[-1])
+        # Optik eksen (ince merkez çizgisi)
+        eksen_son = QPointF(konum.x() + math.cos(merkez_aci) * (uzunluk_px * 0.88),
+                            konum.y() + math.sin(merkez_aci) * (uzunluk_px * 0.88))
+        p.setPen(QPen(QColor(21, 157, 145, 55), 1.0, Qt.DotLine))
+        p.drawLine(konum, eksen_son)
+
+    def _varsayilan_ciz(self, p, genislik, yukseklik):
+        merkez = QPointF(genislik / 2.0, yukseklik * 0.50)
+        konumlar = [
+            (QPointF(genislik * 0.18, merkez.y()), "Sol kamera", self.kamera_durumlari.get("sol"), 1.0, 0.0),
+            (QPointF(genislik * 0.82, merkez.y()), "Sağ kamera", self.kamera_durumlari.get("sag"), -1.0, 0.0),
+        ]
+        # Hafif referans halkası
+        p.setPen(QPen(QColor("#E3EEEC"), 1.0, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        for r in (62.0, 110.0):
+            if r * 2.1 < min(genislik, yukseklik):
+                p.drawEllipse(merkez, r, r)
+        p.setPen(QPen(QColor("#C8DDDA"), 1.1, Qt.DashLine))
+        for konum, _, _, _, _ in konumlar:
+            p.drawLine(konum, merkez)
+        self._kullanici_ciz(p, merkez, ok_goster=True)
+        for konum, ad, aktif, bx, by in konumlar:
+            renk = self._taraf_rengi(aktif)
+            self._kamera_ikonu_ciz(p, konum, bx, by, renk)
+            p.setFont(self._yazi_tipi(9.0))
+            p.setPen(QColor("#49636A"))
+            p.drawText(QRectF(konum.x() - 60, konum.y() + 18, 120, 22), Qt.AlignCenter, ad)
+        p.setFont(self._yazi_tipi(8.5))
+        p.setPen(QColor("#7D9499"))
+        p.drawText(QRectF(8, 10, genislik - 16, 18), Qt.AlignCenter, "▲ Kullanıcının önü")
+        p.setPen(QColor("#6E8388"))
+        p.drawText(
+            QRectF(8, yukseklik - 28, genislik - 16, 20),
+            Qt.AlignCenter,
+            "Üstten görünüm · varsayılan şematik yerleşim (algılama henüz yapılmadı)",
+        )
+
+    def _tahmini_yerlesim_ciz(self, p, genislik, yukseklik, y):
+        sol, sag = y["sol"], y["sag"]
+        xs = [0.0, float(sol["x_cm"]), float(sag["x_cm"])]
+        ys = [0.0, float(sol["y_cm"]), float(sag["y_cm"])]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        yayilim = max(max_x - min_x, max_y - min_y, 120.0)
+        kenar_cm = max(38.0, yayilim * 0.24)
+        bx0, bx1 = min_x - kenar_cm, max_x + kenar_cm
+        by0, by1 = min_y - kenar_cm, max_y + kenar_cm
+
+        ust_pad, alt_pad, yan_pad = 36.0, 38.0, 62.0
+        alan_w = max(80.0, genislik - 2.0 * yan_pad)
+        alan_h = max(80.0, yukseklik - ust_pad - alt_pad)
+        olcek = min(alan_w / max(1.0, bx1 - bx0), alan_h / max(1.0, by1 - by0))
+        dunya_cx = 0.5 * (bx0 + bx1)
+        dunya_cy = 0.5 * (by0 + by1)
+        ekran_cx = yan_pad + 0.5 * alan_w
+        ekran_cy = ust_pad + 0.5 * alan_h
+
+        def nokta(x_cm, y_cm):
+            return QPointF(ekran_cx + (x_cm - dunya_cx) * olcek, ekran_cy - (y_cm - dunya_cy) * olcek)
+
+        kisi_pt = nokta(0.0, 0.0)
+        sol_pt = nokta(float(sol["x_cm"]), float(sol["y_cm"]))
+        sag_pt = nokta(float(sag["x_cm"]), float(sag["y_cm"]))
+
+        # 1. Ölçekli mesafe halkaları (50 cm, 100 cm, 150 cm, 200 cm…)
+        p.setFont(self._yazi_tipi(7.8))
+        en_uzak_cm = max(float(sol["mesafe_cm"]), float(sag["mesafe_cm"]), 100.0)
+        adim_cm = 50.0 if en_uzak_cm <= 220.0 else 100.0
+        halka = adim_cm
+        while halka <= en_uzak_cm + adim_cm:
+            r_px = halka * olcek
+            if r_px >= 38.0 and r_px <= max(genislik, yukseklik):
+                p.setPen(QPen(QColor("#E0ECE9"), 1.0, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(kisi_pt, r_px, r_px)
+                etiket_m = f"{halka / 100.0:g} m"
+                ey = kisi_pt.y() + r_px * 0.68
+                ex = kisi_pt.x() + r_px * 0.68
+                if 32.0 < ey < yukseklik - 42.0 and 24.0 < ex < genislik - 24.0:
+                    p.setPen(QColor("#8DA3A8"))
+                    p.drawText(
+                        QRectF(ex - 18, ey - 8, 36, 14),
+                        Qt.AlignCenter,
+                        etiket_m,
+                    )
+            halka += adim_cm
+
+        # 2. Yarı saydam görüş alanı konileri (FOV)
+        for taraf_key, pt, veri in (("sol", sol_pt, sol), ("sag", sag_pt, sag)):
+            koni_cm = min(max(float(veri["mesafe_cm"]) * 1.15, 130.0), 300.0)
+            self._gorus_konisi_ciz(
+                p,
+                pt,
+                float(veri["bakis_x"]),
+                float(veri["bakis_y"]),
+                float(veri.get("fov_deg", 57.0)),
+                koni_cm * olcek,
+                self.kamera_durumlari.get(taraf_key),
+            )
+
+        # 3. Kullanıcı -> kamera kesikli çizgileri
+        p.setPen(QPen(QColor("#B7D0CE"), 1.1, Qt.DotLine))
+        p.drawLine(kisi_pt, sol_pt)
+        p.drawLine(kisi_pt, sag_pt)
+
+        # 4. İki kamera arası ölçü çizgisi ve mesafe/açı kapsülü
+        p.setPen(QPen(QColor("#699E9A"), 1.4, Qt.DashLine))
+        p.drawLine(sol_pt, sag_pt)
+        ara_orta = QPointF(0.5 * (sol_pt.x() + sag_pt.x()), 0.5 * (sol_pt.y() + sag_pt.y()))
+        dx_k = sag_pt.x() - sol_pt.x()
+        dy_k = sag_pt.y() - sol_pt.y()
+        uz_k = math.hypot(dx_k, dy_k)
+        iki_kamera_yakin = uz_k < 76.0
+        # Çizgi kişi simgesinin üstünden geçiyorsa veya iki kamera çok yakınsa kapsülü temiz alana ötele
+        if iki_kamera_yakin:
+            ux = ara_orta.x() - kisi_pt.x()
+            uy = ara_orta.y() - kisi_pt.y()
+            un = math.hypot(ux, uy) or 1.0
+            ara_orta = QPointF(ara_orta.x() + (ux / un) * 64.0, ara_orta.y() + (uy / un) * 44.0)
+        elif math.hypot(ara_orta.x() - kisi_pt.x(), ara_orta.y() - kisi_pt.y()) < 54.0 and uz_k > 1.0:
+            nx, ny = -dy_k / uz_k, dx_k / uz_k
+            if ny > 0:
+                nx, ny = -nx, -ny
+            ara_orta = QPointF(ara_orta.x() + nx * 56.0, ara_orta.y() + ny * 56.0)
+        ara_cm = float(y["kameralar_arasi_cm"])
+        ara_aci = float(y["kameralar_arasi_aci_deg"])
+        ara_kutu = self._etiket_kapsulu_ciz(
+            p,
+            ara_orta,
+            f"~{ara_cm:.0f} cm · {ara_aci:.0f}°",
+            arka="#FFFFFF",
+            kenar="#B6D7D3",
+            yazi="#164E54",
+            punto=8.5,
+            kalin=True,
+        )
+
+        # Kullanıcıya mesafe etiketleri (çakışmayacak kadar yer varsa)
+        cizilen_kutular = [ara_kutu]
+        for pt, veri in ((sol_pt, sol), (sag_pt, sag)):
+            dist_px = math.hypot(pt.x() - kisi_pt.x(), pt.y() - kisi_pt.y())
+            if dist_px >= 82.0:
+                ort = QPointF(kisi_pt.x() + (pt.x() - kisi_pt.x()) * 0.52,
+                              kisi_pt.y() + (pt.y() - kisi_pt.y()) * 0.52)
+                if not any(k.adjusted(-26, -16, 26, 16).contains(ort) for k in cizilen_kutular):
+                    kutu = self._etiket_kapsulu_ciz(
+                        p,
+                        ort,
+                        f"~{float(veri['mesafe_cm']):.0f} cm",
+                        arka="#F7FBFA",
+                        kenar="#D3E4E2",
+                        yazi="#456168",
+                        punto=7.8,
+                        kalin=False,
+                    )
+                    cizilen_kutular.append(kutu)
+
+        # 5. Kullanıcı ve döndürülmüş kamera simgeleri
+        self._kullanici_ciz(p, kisi_pt, ok_goster=True)
+        for idx, (taraf_key, ad, pt, veri) in enumerate((
+            ("sol", "Sol kamera", sol_pt, sol),
+            ("sag", "Sağ kamera", sag_pt, sag),
+        )):
+            renk = self._taraf_rengi(self.kamera_durumlari.get(taraf_key))
+            self._kamera_ikonu_ciz(p, pt, float(veri["bakis_x"]), float(veri["bakis_y"]), renk)
+            # Etiketi kamera simgesinden güvenli boşlukla dışarı yerleştir
+            vx = pt.x() - kisi_pt.x()
+            vy = pt.y() - kisi_pt.y()
+            vn = math.hypot(vx, vy) or 1.0
+            if iki_kamera_yakin:
+                ek_x = -68.0 if idx == 0 else 66.0
+                ek_y = -24.0 if idx == 0 else 28.0
+            else:
+                ek_x = (vx / vn) * 20.0
+                ek_y = 30.0 if vy >= -15.0 else -38.0
+            lx = max(64.0, min(genislik - 64.0, pt.x() + ek_x))
+            ly = max(42.0, min(yukseklik - 46.0, pt.y() + ek_y))
+            p.setFont(self._yazi_tipi(8.8, kalin=True))
+            p.setPen(QColor("#24424A"))
+            p.drawText(QRectF(lx - 60, ly - 10, 120, 16), Qt.AlignCenter, ad)
+            p.setFont(self._yazi_tipi(7.8))
+            p.setPen(QColor("#5C757C"))
+            az = float(veri["azimut_deg"])
+            p.drawText(
+                QRectF(lx - 60, ly + 5, 120, 14),
+                Qt.AlignCenter,
+                f"~{float(veri['mesafe_cm']):.0f} cm · {az:+.0f}°",
+            )
+
+        # 6. Üst yön ve alt kaynak etiketi
+        p.setFont(self._yazi_tipi(8.4))
+        p.setPen(QColor("#6E888E"))
+        p.drawText(QRectF(8, 10, genislik - 16, 18), Qt.AlignCenter, "▲ Kullanıcının önü")
+        zaman = y.get("zaman_etiketi", "")
+        ornek = y.get("ornek_sayisi")
+        ek = f" ({zaman} · {ornek} kare)" if zaman and ornek else (f" ({zaman})" if zaman else "")
+        p.setPen(QColor("#60787E"))
+        p.drawText(
+            QRectF(10, yukseklik - 28, genislik - 20, 20),
+            Qt.AlignCenter,
+            f"Üstten görünüm · görüntü tabanlı tahmini yerleşim{ek}",
+        )
 
     def paintEvent(self, olay):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        genislik, yukseklik = self.width(), self.height()
+        genislik, yukseklik = float(self.width()), float(self.height())
+        zemin = QRectF(self.rect())
+        yol = QPainterPath()
+        yol.addRoundedRect(zemin, 14.0, 14.0)
+        p.setClipPath(yol)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor("#F3F8F7"))
-        p.drawRoundedRect(QRectF(self.rect()), 14, 14)
-        merkez = QPointF(genislik / 2, yukseklik * 0.48)
-        konumlar = [(QPointF(genislik * 0.16, merkez.y()), "Sol kamera", self.kamera_durumlari.get("sol")),
-                    (QPointF(genislik * 0.84, merkez.y()), "Sağ kamera", self.kamera_durumlari.get("sag"))]
-        p.setPen(QPen(QColor("#C8DDDA"), 1, Qt.DashLine))
-        for konum, _, _ in konumlar:
-            p.drawLine(konum, merkez)
-        p.setPen(QPen(QColor("#DFEBE8"), 1))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(merkez, 55, 55)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#159D91"))
-        p.drawEllipse(merkez, 32, 32)
-        p.setPen(QPen(QColor("#FFFFFF"), 2))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QPointF(merkez.x(), merkez.y() - 8), 7, 7)
-        p.drawArc(QRectF(merkez.x() - 14, merkez.y() + 3, 28, 20), 0, 180 * 16)
-        for konum, ad, aktif in konumlar:
-            renk = "#159D91" if aktif is True else "#B88B3B" if aktif is False else "#748590"
-            p.setPen(QPen(QColor(renk), 1.7))
-            p.setBrush(QColor("#FFFFFF"))
-            p.drawRoundedRect(QRectF(konum.x() - 20, konum.y() - 14, 40, 28), 7, 7)
-            p.drawEllipse(konum, 6, 6)
-            p.setFont(QFont("Segoe UI", 9))
-            p.setPen(QColor("#526B71"))
-            p.drawText(QRectF(konum.x() - 58, konum.y() + 20, 116, 23), Qt.AlignCenter, ad)
-        p.setPen(QColor("#70858A"))
-        p.drawText(QRectF(8, yukseklik - 30, genislik - 16, 20), Qt.AlignCenter, "Üstten görünüm · şematik yerleşim")
+        p.drawRoundedRect(zemin, 14.0, 14.0)
+
+        if self.yerlesim is not None:
+            self._tahmini_yerlesim_ciz(p, genislik, yukseklik, self.yerlesim)
+        else:
+            self._varsayilan_ciz(p, genislik, yukseklik)
 
 
 class KalibrasyonSayfasi(QWidget):
-    """Gerçek referans kaydını ve backend'den gelen ilerlemeyi gösterir."""
+    """Gerçek referans kaydını, tahmini kamera yerleşimini ve ilerlemeyi gösterir."""
     referans_istegi = pyqtSignal(str)
+    yerlesim_istegi = pyqtSignal(str)
 
     def __init__(self, veri_kaynagi, parent=None):
         super().__init__(parent)
@@ -395,24 +683,48 @@ class KalibrasyonSayfasi(QWidget):
         sayfa_duzeni.setContentsMargins(0, 0, 0, 0)
         sayfa_duzeni.setSpacing(18)
         sema_karti = Kart()
-        sema_karti.icerik.addWidget(etiket("Birlikte çalışan bakış açıları", "alt_baslik"))
-        sema_karti.icerik.addWidget(etiket("Kameraların planlanan konumlarını üstten görünümde incele.", "ikincil"))
+        sema_ust = QHBoxLayout()
+        sema_baslik_kutusu = QVBoxLayout()
+        sema_baslik_kutusu.setSpacing(3)
+        sema_baslik_kutusu.addWidget(etiket("Birlikte çalışan bakış açıları", "alt_baslik"))
+        sema_baslik_kutusu.addWidget(etiket("Kameraların tahmini konumlarını ve sana göre açılarını üstten görünümde incele.", "ikincil"))
+        sema_ust.addLayout(sema_baslik_kutusu, 1)
+        self.yerlesim_algila_dugmesi = dugme("Yerleşimi algıla")
+        self.yerlesim_algila_dugmesi.setToolTip(
+            "Kâğıt gerekmeden, sabit otururken 2–3 saniyede kameraların tahmini konumunu ve açısını algıla "
+            "(modelin 3B vücut ölçeği ve yatay kamera varsayımına dayalı tahmindir)."
+        )
+        self.yerlesim_algila_dugmesi.clicked.connect(self._yerlesim_dugmesine_basildi)
+        sema_ust.addWidget(self.yerlesim_algila_dugmesi, 0, Qt.AlignTop)
+        self.yerlesim_sifirla_dugmesi = dugme("Sıfırla")
+        self.yerlesim_sifirla_dugmesi.setToolTip("Kayıtlı tahmini yerleşimi silip varsayılan şemaya dön.")
+        self.yerlesim_sifirla_dugmesi.clicked.connect(lambda: self.yerlesim_istegi.emit("sifirla"))
+        self.yerlesim_sifirla_dugmesi.hide()
+        sema_ust.addWidget(self.yerlesim_sifirla_dugmesi, 0, Qt.AlignTop)
+        sema_karti.icerik.addLayout(sema_ust)
         self.kamera_semasi = KameraDuzeniSemasi()
         sema_karti.icerik.addWidget(self.kamera_semasi, 1)
-        sema_karti.icerik.addWidget(etiket("Şema planlanan yerleşimi gösterir. Renkler, kamera bilgisi geldiğinde güncellenir.", "kucuk"))
+        self.yerlesim_bilgisi = etiket(
+            "Şema başlangıçta varsayılan yerleşimi gösterir. Normal otururken 'Yerleşimi algıla'ya bas veya canlı izleme başlat.",
+            "kucuk",
+        )
+        sema_karti.icerik.addWidget(self.yerlesim_bilgisi)
         sayfa_duzeni.addWidget(EsnekSatir(sema_karti, self._referans_karti(), esik=830, oranlar=(3, 2)), 1)
         self.kamera_kartlari_duzeni = QVBoxLayout()
         sayfa_duzeni.addLayout(self.kamera_kartlari_duzeni)
         self.veri_kaynagi.veri_degisti.connect(self.verileri_guncelle)
         self.verileri_guncelle()
 
+    def _yerlesim_dugmesine_basildi(self):
+        durum, _ = self.veri_kaynagi.durum_al("yerlesim")
+        self.yerlesim_istegi.emit("iptal" if durum == "yukleniyor" else "algila")
+
     def _referans_karti(self):
         kart = Kart()
-        self.referans_karti_duzeni = kart.icerik
         kart.icerik.addWidget(Rozet("KİŞİSEL REFERANS"))
         kart.icerik.addWidget(etiket("Başlangıç noktanı belirle", "baslik"))
         kart.icerik.addWidget(etiket("Normal çalışma pozisyonunda rahat dik otur. Referans için 5 dakika geçerli ölçüm gerekir.", "ikincil"))
-        self.referans_yontemi = QComboBox()
+        self.referans_yontemi = SecimKutusu()
         self.referans_yontemi.setAccessibleName("Referans ölçüm yöntemi")
         for yontem, ad in FILTRE_ADLARI.items():
             self.referans_yontemi.addItem(f"2B · {ad}", yontem)
@@ -434,6 +746,10 @@ class KalibrasyonSayfasi(QWidget):
         self.referans_durumu = etiket("Referans motoru henüz bağlı değil.", "ikincil")
         kart.icerik.addWidget(self.referans_durumu)
         kart.icerik.addStretch()
+        self.rehber_dugmesi = dugme("Doğru duruş rehberini incele")
+        self.rehber_dugmesi.setToolTip("Baseline öncesi bilimsel 5 adım ve yan-profil karşılaştırma rehberini aç.")
+        self.rehber_dugmesi.clicked.connect(self._rehberi_ac)
+        kart.icerik.addWidget(self.rehber_dugmesi)
         self.referans_baslat_dugmesi = dugme("Referans almayı başlat", birincil=True)
         self.referans_baslat_dugmesi.clicked.connect(
             lambda: self.referans_istegi.emit(self.referans_yontemi.currentData()))
@@ -444,33 +760,67 @@ class KalibrasyonSayfasi(QWidget):
         kart.icerik.addWidget(self.referans_iptal_dugmesi)
         return kart
 
+    def _rehberi_ac(self):
+        KalibrasyonRehberiPenceresi(self.window(), onay_zorunlu=False).exec_()
+
     @pyqtSlot(str)
     def verileri_guncelle(self, kanal="tum"):
-        if kanal not in ("kamera", "referans", "baglanti", "tum"):
+        if kanal not in ("kamera", "yerlesim", "referans", "baglanti", "tum"):
             return
-        if kanal in ("kamera", "tum"):
-            while self.kamera_kartlari_duzeni.count():
-                self.kamera_kartlari_duzeni.takeAt(0).widget().deleteLater()
+        yerlesim = self.veri_kaynagi.kamera_yerlesimi_al()
+        if kanal in ("kamera", "yerlesim", "tum"):
             durum, aciklama = self.veri_kaynagi.durum_al("kamera")
             kameralar = self.veri_kaynagi.kameralari_al() if durum == "hazir" else []
             kameralar = [kamera for kamera in kameralar if kamera.get("anahtar") in ("sol", "sag")]
-            self.kamera_semasi.veri_ayarla(kameralar)
-            if not kameralar:
-                mesaj = {"veri_yok": "Henüz kamera bilgisi gelmedi.",
-                         "yukleniyor": "Kamera bilgileri yükleniyor…",
-                         "hata": "Kamera bilgileri alınamadı.", "hazir": "Bağlı kamera bulunamadı."}[durum]
-                self.kamera_kartlari_duzeni.addWidget(etiket(aciklama or mesaj, "ikincil"))
+            self.kamera_semasi.veri_ayarla(kameralar, yerlesim)
+            if kanal in ("kamera", "tum"):
+                while self.kamera_kartlari_duzeni.count():
+                    eski = self.kamera_kartlari_duzeni.takeAt(0).widget()
+                    if eski is not None:
+                        eski.hide()
+                        eski.setParent(None)
+                        eski.deleteLater()
+                if not kameralar:
+                    mesaj = {"veri_yok": "Henüz kamera bilgisi gelmedi.",
+                             "yukleniyor": "Kamera bilgileri yükleniyor…",
+                             "hata": "Kamera bilgileri alınamadı.", "hazir": "Bağlı kamera bulunamadı."}[durum]
+                    self.kamera_kartlari_duzeni.addWidget(etiket(aciklama or mesaj, "ikincil"))
+                else:
+                    kartlar = []
+                    for kamera in kameralar:
+                        kart = Kart()
+                        kart.icerik.addWidget(etiket(kamera.get("ad", "Kamera"), "alt_baslik"))
+                        kart.icerik.addWidget(etiket(kamera.get("konum", ""), "ikincil"))
+                        aktif = kamera.get("aktif")
+                        metin = kamera.get("durum") or ("Aktif" if aktif is True else "Bağlı değil" if aktif is False else "Durum bilinmiyor")
+                        kart.icerik.addWidget(Rozet(metin, "turkuaz" if aktif is True else "gri"))
+                        kartlar.append(kart)
+                    self.kamera_kartlari_duzeni.addWidget(UyarlanirIzgara(kartlar, en_fazla_sutun=2, en_az_genislik=205))
+        if kanal in ("yerlesim", "tum"):
+            y_durum, y_aciklama = self.veri_kaynagi.durum_al("yerlesim")
+            algilaniyor = y_durum == "yukleniyor"
+            self.yerlesim_algila_dugmesi.setText("İptal et" if algilaniyor else "Yerleşimi algıla")
+            self.yerlesim_sifirla_dugmesi.setVisible(yerlesim is not None and not algilaniyor)
+            if algilaniyor:
+                self.yerlesim_bilgisi.setText(y_aciklama or "Kamera konumları tahmin ediliyor…")
+            elif y_durum == "hata" and y_aciklama:
+                self.yerlesim_bilgisi.setText(y_aciklama)
+            elif yerlesim is not None:
+                sol, sag = yerlesim["sol"], yerlesim["sag"]
+                ozet_metni = (
+                    f"Tahmini (vücut ölçeğine dayalı) · Kameralar arası: ~{yerlesim['kameralar_arasi_cm']:.0f} cm "
+                    f"({yerlesim['kameralar_arasi_aci_deg']:.0f}°) · "
+                    f"Sol: ~{sol['mesafe_cm']:.0f} cm ({sol['azimut_deg']:+.0f}°) · "
+                    f"Sağ: ~{sag['mesafe_cm']:.0f} cm ({sag['azimut_deg']:+.0f}°)"
+                )
+                if y_aciklama and ("otomatik" in y_aciklama or "arka planda" in y_aciklama):
+                    ozet_metni = f"{ozet_metni}\n{y_aciklama}"
+                self.yerlesim_bilgisi.setText(ozet_metni)
             else:
-                kartlar = []
-                for kamera in kameralar:
-                    kart = Kart()
-                    kart.icerik.addWidget(etiket(kamera.get("ad", "Kamera"), "alt_baslik"))
-                    kart.icerik.addWidget(etiket(kamera.get("konum", ""), "ikincil"))
-                    aktif = kamera.get("aktif")
-                    metin = kamera.get("durum") or ("Aktif" if aktif is True else "Bağlı değil" if aktif is False else "Durum bilinmiyor")
-                    kart.icerik.addWidget(Rozet(metin, "turkuaz" if aktif is True else "gri"))
-                    kartlar.append(kart)
-                self.kamera_kartlari_duzeni.addWidget(UyarlanirIzgara(kartlar, en_fazla_sutun=2, en_az_genislik=205))
+                self.yerlesim_bilgisi.setText(
+                    y_aciklama
+                    or "Şema başlangıçta varsayılan yerleşimi gösterir. Normal otururken 'Yerleşimi algıla'ya bas veya canlı izleme başlat."
+                )
         durum, aciklama = self.veri_kaynagi.durum_al("referans")
         referans = self.veri_kaynagi.referans_al() if durum == "hazir" else None
         ilerleme = self.veri_kaynagi.referans_ilerlemesi_al()

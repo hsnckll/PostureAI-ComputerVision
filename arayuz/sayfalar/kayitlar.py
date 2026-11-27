@@ -1,21 +1,18 @@
 """Geçmiş ve rapor ekranları; bütün içerik verilen veri kaynağından okunur."""
 
-from html import escape
-from pathlib import Path
-
 from PyQt5.QtCore import QDate, QLocale, QPointF, Qt, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPen, QTextDocument
-from PyQt5.QtPrintSupport import QPrinter
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPen
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QDateEdit, QFileDialog,
-    QHBoxLayout, QHeaderView, QLineEdit, QListView, QMessageBox, QProgressBar, QTableWidget,
+    QAbstractItemView, QButtonGroup, QDateEdit, QFileDialog,
+    QHBoxLayout, QHeaderView, QLineEdit, QMessageBox, QProgressBar, QTableWidget,
     QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from arayuz.bilesenler import (
-    CizgiGrafik, CubukGrafik, EsnekSatir, Kart, Rozet, UyarlanirIzgara,
+    CizgiGrafik, CubukGrafik, EsnekSatir, Kart, Rozet, SecimKutusu, UyarlanirIzgara,
     dugme, etiket, deger_yazisi, ikon, sure_yazisi, sayi_var,
 )
+from arayuz.rapor_pdf import rapor_pdf_olustur
 
 
 def ozet_karti(baslik, aciklama):
@@ -40,10 +37,6 @@ class GecmisSecimOku:
 
 
 class GecmisTarihSecimi(GecmisSecimOku, QDateEdit):
-    pass
-
-
-class GecmisOlcumSecimi(GecmisSecimOku, QComboBox):
     pass
 
 
@@ -86,10 +79,9 @@ class GecmisSayfasi(QWidget):
             if dugme_nesnesi is not None:
                 dugme_nesnesi.setIcon(QIcon())
                 dugme_nesnesi.setText(ok)
-        self.olcum_secimi = GecmisOlcumSecimi()
+        self.olcum_secimi = SecimKutusu()
         self.olcum_secimi.setObjectName("gecmisOlcum")
-        self.olcum_secimi.setView(QListView(self.olcum_secimi))
-        self.olcum_secimi.setMinimumWidth(184)
+        self.olcum_secimi.setMinimumWidth(196)
         self.olcum_secimi.setMinimumHeight(42)
         self.olcum_secimi.setAccessibleName("Grafikte gösterilecek ölçüm")
         for ad, anahtar in [("Baş–gövde açısı", "bas_govde_acisi"),
@@ -297,6 +289,9 @@ class RaporlarSayfasi(QWidget):
         self.karsilastirma_etiketi = etiket("", "kucuk")
         hedef_karti.icerik.addWidget(self.karsilastirma_etiketi)
         hedef_karti.icerik.addStretch()
+        hedef_karti.icerik.addWidget(etiket("Öne çıkan sapma nedenleri", "alt_baslik"))
+        self.sapma_nedenleri_etiketi = etiket("Yol A sapma kaydı bekleniyor.", "ikincil")
+        hedef_karti.icerik.addWidget(self.sapma_nedenleri_etiketi)
         hedef_karti.icerik.addWidget(etiket("Dönem değerlendirmesi", "alt_baslik"))
         self.degerlendirme_etiketi = etiket("Henüz dönem kaydı yok.", "ikincil")
         hedef_karti.icerik.addWidget(self.degerlendirme_etiketi)
@@ -345,6 +340,12 @@ class RaporlarSayfasi(QWidget):
         self.degisim_etiketi.setText(f"Önceki döneme göre {degisim:+.1f} yüzde puan değişim."
                                    if sayi_var(degisim) else "Önceki dönemle karşılaştırma için veri yok.")
         self.karsilastirma_etiketi.setText(degerler.get("karsilastirma_notu", ""))
+        nedenler = degerler.get("sapma_nedenleri") or []
+        if veri_var and nedenler:
+            ozet_satirlar = [f"• {n['ad']} (%{n['oran']:.0f} · {n['adet']} kayıt)" for n in nedenler[:3]]
+            self.sapma_nedenleri_etiketi.setText("\n".join(ozet_satirlar))
+        else:
+            self.sapma_nedenleri_etiketi.setText("Bu dönemde Yol A sapma kaydı yok." if durum == "hazir" else "Henüz veri yok.")
         self.degerlendirme_etiketi.setText(degerler.get("degerlendirme") if veri_var and degerler.get("degerlendirme") else "Henüz dönem kaydı yok.")
         self.pdf_dugmesi.setEnabled(veri_var)
         self.pdf_dugmesi.setToolTip("" if veri_var else "Rapor verisi geldiğinde kullanılabilir.")
@@ -362,40 +363,8 @@ class RaporlarSayfasi(QWidget):
             return
         if not dosya_yolu.lower().endswith(".pdf"):
             dosya_yolu += ".pdf"
-        satirlar = "".join(
-            f'<tr><td>{escape(str(gun))}</td><td>{int(sayi)}</td></tr>'
-            for gun, sayi in zip(rapor.get("etiketler") or [], rapor.get("uyarilar") or []))
         try:
-            belge = QTextDocument()
-            belge.setDefaultFont(QFont("Segoe UI", 10))
-            belge.setHtml(f"""
-                <style>body {{ color:#172F3C; }} h1 {{ color:#159D91; }}
-                td, th {{ padding:7px; }} th {{ background:#EDF5F4; }}</style>
-                <h1>PostureAI · Duruş raporu</h1>
-                <h2>{escape(rapor.get('baslik') or 'Duruş raporu')}</h2>
-                <p>MSSQL kayıtlarının özetidir. Okunma zamanı: {escape(rapor.get('okunma_zamani', ''))}</p>
-                <p>Referansa yakın ölçüm oranı: <b>{deger_yazisi(rapor.get('oran'), '%', 1)}</b><br>
-                Toplam izleme: <b>{sure_yazisi(rapor.get('sure_saniye'))}</b><br>
-                Toplam uyarı: <b>{deger_yazisi(rapor.get('uyari'))}</b></p>
-                <p>Oran, geçerli ve kararı belli kayıtlar üzerinden hesaplanır; süre yüzdesi değildir.</p>
-                <h3>Günlük uyarılar</h3>
-                <table width="100%" cellspacing="0" border="1">
-                <thead><tr><th>Gün</th><th>Uyarı sayısı</th></tr></thead><tbody>{satirlar}</tbody></table>
-                <h3>Dönem karşılaştırması</h3>
-                <p>Önceki döneme göre değişim: {deger_yazisi(rapor.get('degisim'), ondalik=1)} yüzde puan.</p>
-                <p>{escape(rapor.get('karsilastirma_notu', ''))}</p>
-                <h3>Dönem değerlendirmesi</h3>
-                <p>{escape(rapor.get('degerlendirme', ''))}</p>
-            """)
-            yazici = QPrinter(QPrinter.HighResolution)
-            yazici.setOutputFormat(QPrinter.PdfFormat)
-            yazici.setOutputFileName(dosya_yolu)
-            yazici.setPageSize(QPrinter.A4)
-            yazici.setPageMargins(16, 16, 16, 16, QPrinter.Millimeter)
-            belge.print_(yazici)
-            kayit = Path(dosya_yolu)
-            if yazici.printerState() == QPrinter.Error or not kayit.exists() or kayit.stat().st_size == 0:
-                raise OSError("PDF dosyası oluşturulamadı.")
+            rapor_pdf_olustur(rapor, dosya_yolu)
         except (OSError, RuntimeError) as hata:
             QMessageBox.warning(self, "Rapor kaydedilemedi",
                                 f"PDF kaydedilirken bir sorun oluştu. Dosyanın başka bir "

@@ -17,6 +17,7 @@ class AnaPencere(QMainWindow):
     # İleride backend bu isteklere bağlanır; ekran işlem sonucunu veri kaynağından alır.
     izleme_istegi = pyqtSignal(bool)
     referans_istegi = pyqtSignal(str)
+    yerlesim_istegi = pyqtSignal(str)
     sohbet_istegi = pyqtSignal(int, str)
     kayit_istegi = pyqtSignal(object, str)
     rapor_istegi = pyqtSignal(str)
@@ -101,6 +102,7 @@ class AnaPencere(QMainWindow):
         self.sayfalar["genel"].izleme_istegi.connect(self.izleme_istegi.emit)
         self.sayfalar["genel"].yenile_istegi.connect(self.ozet_istegi.emit)
         self.sayfalar["kalibrasyon"].referans_istegi.connect(self.referans_istegi.emit)
+        self.sayfalar["kalibrasyon"].yerlesim_istegi.connect(self.yerlesim_istegi.emit)
         self.sayfalar["yapay_zeka"].soru_istegi.connect(self.sohbet_istegi.emit)
         self.sayfalar["gecmis"].kayit_istegi.connect(self.kayit_istegi.emit)
         self.sayfalar["raporlar"].rapor_istegi.connect(self.rapor_istegi.emit)
@@ -271,7 +273,7 @@ class AnaPencere(QMainWindow):
         beklenenler = []
         for ad, sayfa in (("asistan_baglantisi", "yapay_zeka"), ("genel_bakis_baglantisi", "genel"),
                           ("gecmis_baglantisi", "gecmis"), ("rapor_baglantisi", "raporlar"),
-                          ("referans_deneyi", "kalibrasyon"), ("canli_baseline", "kalibrasyon"),
+                          ("yerlesim_algilama", "kalibrasyon"), ("canli_baseline", "kalibrasyon"),
                           ("canli_izleme", "genel")):
             baglanti = getattr(self, ad, None)
             if baglanti is not None and not baglanti.kapat():

@@ -9,8 +9,8 @@ from PyQt5.QtWidgets import QApplication
 from arayuz.ana_pencere import AnaPencere
 from arayuz.tema import STIL
 from asistan.arayuz_baglantisi import AsistanBaglantisi
-from deneyler.referans_toplama import ReferansDeneyi
 from deneyler.canli_baseline import CanliBaselineBaglantisi
+from deneyler.canli_yerlesim import YerlesimAlgilamaBaglantisi
 from deneyler.uygulama_izleme import CanliIzlemeBaglantisi
 from veritabani.genel_bakis import GenelBakisBaglantisi
 from veritabani.gecmis import GecmisBaglantisi
@@ -53,11 +53,12 @@ def main():
     pencere.rapor_baglantisi = RaporBaglantisi(pencere.veri_kaynagi, pencere)
     pencere.rapor_istegi.connect(pencere.rapor_baglantisi.yenile)
     pencere.rapor_baglantisi.kapatmaya_hazir.connect(pencere.close)
-    pencere.referans_deneyi = ReferansDeneyi(pencere.sayfalar["kalibrasyon"], veri=pencere.veri_kaynagi)
-    pencere.sayfalar["kalibrasyon"].referans_karti_duzeni.addWidget(pencere.referans_deneyi)
-    pencere.referans_deneyi.kapatmaya_hazir.connect(pencere.close)
-    pencere.canli_baseline = CanliBaselineBaglantisi(pencere.veri_kaynagi, pencere.referans_deneyi, pencere)
+    pencere.yerlesim_algilama = YerlesimAlgilamaBaglantisi(pencere)
+    pencere.yerlesim_istegi.connect(pencere.yerlesim_algilama.istek)
+    pencere.yerlesim_algilama.kapatmaya_hazir.connect(pencere.close)
+    pencere.canli_baseline = CanliBaselineBaglantisi(pencere.veri_kaynagi, pencere)
     pencere.referans_istegi.connect(pencere.canli_baseline.istek)
+    pencere.canli_baseline.yerlesim_hazir.connect(pencere.yerlesim_algilama.arka_plandaki_yerlesimi_al)
     pencere.canli_baseline.kapatmaya_hazir.connect(pencere.close)
     pencere.canli_izleme = CanliIzlemeBaglantisi(pencere)
     pencere.izleme_istegi.connect(pencere.canli_izleme.istek)
@@ -66,7 +67,7 @@ def main():
     pencere.sayfalar["genel"].bildirim_test_istegi.connect(pencere.canli_izleme.test_bildirimi_gonder)
     pencere.canli_izleme.kapatmaya_hazir.connect(pencere.close)
     pencere.show()
-    if "--kadraj-deneyi" in sys.argv or "--baseline-deneyi" in sys.argv:
+    if "--baseline-deneyi" in sys.argv:
         pencere.sayfa_ac("kalibrasyon")
     # Tek seferlik ilk yükleme; düzenli SQL sorgusu atan bir timer değildir.
     QTimer.singleShot(0, pencere.genel_bakis_baglantisi.yenile)

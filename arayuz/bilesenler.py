@@ -5,8 +5,10 @@ from itertools import groupby
 from PyQt5.QtCore import QByteArray, QPointF, QRectF, QSize, Qt
 from PyQt5.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
 from PyQt5.QtSvg import QSvgRenderer
-from PyQt5.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QLabel, QPushButton,
-                            QSizePolicy, QToolTip, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (
+    QApplication, QBoxLayout, QComboBox, QFrame, QGridLayout, QLabel, QListView,
+    QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QToolTip, QVBoxLayout, QWidget,
+)
 
 
 def sayi_var(deger):
@@ -45,6 +47,157 @@ def dugme(metin, birincil=False):
     sonuc.setCursor(Qt.PointingHandCursor)
     sonuc.setMinimumHeight(36)
     return sonuc
+
+
+class _SecimSatirTemsilcisi(QStyledItemDelegate):
+    """Açılır liste satırlarını kırpılmadan, yuvarlatılmış seçim vurgusu ve onay işaretiyle çizer."""
+    SATIR_YUKSEKLIGI = 38
+
+    def __init__(self, kutu):
+        super().__init__(kutu)
+        self._kutu = kutu
+
+    def sizeHint(self, option, index):
+        temel = super().sizeHint(option, index)
+        metin = str(index.data(Qt.DisplayRole) or "")
+        fm = option.fontMetrics
+        genislik = max(temel.width(), fm.horizontalAdvance(metin) + 52)
+        return QSize(genislik, self.SATIR_YUKSEKLIGI)
+
+    def paint(self, painter, option, index):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        secili_oge = index.row() == self._kutu.currentIndex()
+        uzerinde = bool(option.state & QStyle.State_MouseOver)
+        vurgulu = bool(option.state & QStyle.State_Selected)
+
+        kutu = QRectF(option.rect).adjusted(2.0, 2.0, -2.0, -2.0)
+        if secili_oge:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#DFF4EF"))
+            painter.drawRoundedRect(kutu, 8.0, 8.0)
+        elif uzerinde or vurgulu:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#EFF8F6"))
+            painter.drawRoundedRect(kutu, 8.0, 8.0)
+
+        yazi_fontu = QFont(option.font)
+        if secili_oge:
+            yazi_fontu.setWeight(QFont.DemiBold)
+        painter.setFont(yazi_fontu)
+        painter.setPen(QColor("#0D5F58") if secili_oge else QColor("#172F3C"))
+        metin_alani = kutu.adjusted(10.0, 0.0, -28.0, 0.0)
+        metin = painter.fontMetrics().elidedText(
+            str(index.data(Qt.DisplayRole) or ""), Qt.ElideRight, int(metin_alani.width()),
+        )
+        painter.drawText(metin_alani, Qt.AlignLeft | Qt.AlignVCenter, metin)
+
+        if secili_oge:
+            cx = kutu.right() - 15.0
+            cy = kutu.center().y()
+            painter.setPen(QPen(QColor("#138D82"), 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawLine(QPointF(cx - 4.0, cy + 0.5), QPointF(cx - 1.2, cy + 3.4))
+            painter.drawLine(QPointF(cx - 1.2, cy + 3.4), QPointF(cx + 4.4, cy - 3.0))
+
+        painter.restore()
+
+
+class SecimKutusu(QComboBox):
+    """Proje genelinde tutarlı, açılır listesi kırpılmayan modern seçim kutusu."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._acik = False
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumHeight(38)
+        self.setMaxVisibleItems(8)
+
+        liste = QListView(self)
+        liste.setObjectName("secimListesi")
+        liste.setMouseTracking(True)
+        liste.setFrameShape(QFrame.NoFrame)
+        liste.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        liste.setVerticalScrollMode(QListView.ScrollPerPixel)
+        liste.setUniformItemSizes(True)
+        liste.setSpacing(0)
+        liste.setItemDelegate(_SecimSatirTemsilcisi(self))
+        liste.setStyleSheet(
+            "QListView#secimListesi {"
+            "  background: #FFFFFF;"
+            "  border: 1.2px solid #BFD8D6;"
+            "  border-radius: 12px;"
+            "  padding: 6px;"
+            "  outline: 0;"
+            "}"
+        )
+        self.setView(liste)
+
+        kapsayici = liste.window()
+        if kapsayici is not None and kapsayici is not self.window():
+            kapsayici.setObjectName("secimPopupKapsayici")
+            kapsayici.setWindowFlags(
+                kapsayici.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+            )
+            kapsayici.setAttribute(Qt.WA_TranslucentBackground, True)
+            kapsayici.setStyleSheet("QFrame#secimPopupKapsayici { background: transparent; border: none; }")
+
+    def showPopup(self):
+        self._acik = True
+        self.update()
+        super().showPopup()
+
+        liste = self.view()
+        kapsayici = liste.window()
+        if kapsayici is None or kapsayici is self.window():
+            return
+
+        adet = self.count()
+        gosterilen = max(1, min(adet, self.maxVisibleItems()))
+        kaydirma_gerekli = adet > self.maxVisibleItems()
+        liste.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if kaydirma_gerekli else Qt.ScrollBarAlwaysOff)
+
+        satir_h = _SecimSatirTemsilcisi.SATIR_YUKSEKLIGI
+        # padding (6 üst + 6 alt) + border (3) + güvenlik payı (3) = 18 px
+        ic_yukseklik = gosterilen * satir_h + 18
+
+        fm = self.fontMetrics()
+        en_genis = max(
+            (fm.horizontalAdvance(self.itemText(i)) for i in range(adet)),
+            default=100,
+        )
+        hedef_genislik = max(self.width(), en_genis + (72 if kaydirma_gerekli else 60))
+
+        ekran = QApplication.desktop().availableGeometry(self)
+        sol_ust = self.mapToGlobal(self.rect().bottomLeft())
+        x = max(ekran.left() + 6, min(sol_ust.x(), ekran.right() - hedef_genislik - 6))
+        y = sol_ust.y() + 4
+        if y + ic_yukseklik > ekran.bottom() - 8:
+            yukari_y = self.mapToGlobal(self.rect().topLeft()).y() - ic_yukseklik - 4
+            if yukari_y >= ekran.top() + 8:
+                y = yukari_y
+
+        kapsayici.setFixedSize(hedef_genislik, ic_yukseklik)
+        kapsayici.move(x, y)
+
+    def hidePopup(self):
+        self._acik = False
+        super().hidePopup()
+        self.update()
+
+    def paintEvent(self, olay):
+        super().paintEvent(olay)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        renk = "#93A3AB" if not self.isEnabled() else ("#138D82" if self._acik else "#327F78")
+        p.setPen(QPen(QColor(renk), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x = self.width() - 16.0
+        y = self.height() / 2.0
+        if self._acik:
+            p.drawLine(QPointF(x - 3.6, y + 1.8), QPointF(x, y - 1.8))
+            p.drawLine(QPointF(x, y - 1.8), QPointF(x + 3.6, y + 1.8))
+        else:
+            p.drawLine(QPointF(x - 3.6, y - 1.6), QPointF(x, y + 2.0))
+            p.drawLine(QPointF(x, y + 2.0), QPointF(x + 3.6, y - 1.6))
 
 
 class Kart(QFrame):

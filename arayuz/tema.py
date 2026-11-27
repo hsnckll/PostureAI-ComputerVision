@@ -28,34 +28,47 @@ QPushButton[birincil='true'] { color: white; background: #138D82; border-color: 
 QPushButton[birincil='true']:hover { background: #0C7B72; }
 QPushButton[birincil='true']:disabled { background: #8ABFB8; border-color: #8ABFB8; }
 QPushButton:checked { color: #117D74; background: #E7F5F1; border-color: #B4DCD4; }
-QLineEdit, QDateEdit, QComboBox { background: white; border: 1px solid #DDE6E9; border-radius: 8px; padding: 9px 12px; selection-background-color: #159D91; }
-QLineEdit:focus, QDateEdit:focus, QComboBox:focus { border-color: #159D91; }
-QComboBox::drop-down { border: none; width: 22px; }
-QComboBox QAbstractItemView { background: white; selection-background-color: #E7F5F1; selection-color: #172F3C; border: 1px solid #DDE6E9; padding: 5px; }
+QLineEdit, QDateEdit { background: white; border: 1px solid #DDE6E9; border-radius: 10px; padding: 8px 12px; selection-background-color: #159D91; }
+QLineEdit:focus, QDateEdit:focus { border-color: #159D91; }
+QComboBox {
+    background: #F8FCFB; border: 1px solid #D6E5E5; border-radius: 10px;
+    padding: 6px 36px 6px 12px; font-weight: 600; color: #172F3C;
+    combobox-popup: 0;
+}
+QComboBox:hover { border-color: #8AC5BE; background: #F0F9F7; }
+QComboBox:focus, QComboBox:on { border-color: #159D91; background: white; }
+QComboBox:disabled { color: #93A3AB; background: #F0F4F6; border-color: #E4EBEE; }
+QComboBox::drop-down {
+    subcontrol-origin: padding; subcontrol-position: top right; width: 32px;
+    background: #EAF5F3; border: none; border-left: 1px solid #DCEAEA;
+    border-top-right-radius: 9px; border-bottom-right-radius: 9px;
+}
+QComboBox::drop-down:hover { background: #DFF1ED; }
+QComboBox::drop-down:disabled { background: #E9EFF2; border-left-color: #E0E7EB; }
+QComboBox::down-arrow { image: none; width: 0px; height: 0px; }
+QComboBox QAbstractItemView, QListView#secimListesi {
+    background: white; border: 1px solid #C5DCDA; border-radius: 12px;
+    padding: 6px; outline: 0; color: #172F3C;
+    selection-background-color: #DFF4EF; selection-color: #0D5F58;
+}
+QComboBox QAbstractItemView::item { min-height: 32px; padding: 4px 10px; border-radius: 7px; }
+QComboBox QAbstractItemView::item:hover { background: #EFF8F6; color: #172F3C; }
+QComboBox QAbstractItemView::item:selected { background: #DFF4EF; color: #0D5F58; }
 QFrame#kart[gecmisSecimleri='true'] { border-color: #D9E6E7; }
 QLabel#gecmisAlanAdi { color: #536E75; font-size: 10px; font-weight: 700; }
-QDateEdit#gecmisTarih, QComboBox#gecmisOlcum {
-    background: #F7FBFA; border: 1px solid #D6E5E5; border-radius: 10px;
-    padding: 3px 34px 3px 10px; font-weight: 600;
+QDateEdit#gecmisTarih {
+    background: #F8FCFB; border: 1px solid #D6E5E5; border-radius: 10px;
+    padding: 3px 3px 3px 10px; font-weight: 600;
 }
-QDateEdit#gecmisTarih { padding-right: 3px; }
-QDateEdit#gecmisTarih:hover, QComboBox#gecmisOlcum:hover { border-color: #8AC5BE; background: #F0F9F7; }
-QDateEdit#gecmisTarih:focus, QComboBox#gecmisOlcum:focus { border-color: #159D91; background: white; }
-QDateEdit#gecmisTarih::drop-down, QComboBox#gecmisOlcum::drop-down {
-    subcontrol-origin: padding; subcontrol-position: top right; width: 30px;
-    background: #EAF5F3; border: none; border-left: 1px solid #D6E5E5;
+QDateEdit#gecmisTarih:hover { border-color: #8AC5BE; background: #F0F9F7; }
+QDateEdit#gecmisTarih:focus { border-color: #159D91; background: white; }
+QDateEdit#gecmisTarih::drop-down {
+    subcontrol-origin: padding; subcontrol-position: top right; width: 32px;
+    background: #EAF5F3; border: none; border-left: 1px solid #DCEAEA;
     border-top-right-radius: 9px; border-bottom-right-radius: 9px;
 }
 QDateEdit#gecmisTarih QLineEdit { border: none; background: transparent; padding: 0; }
-QDateEdit#gecmisTarih::down-arrow, QComboBox#gecmisOlcum::down-arrow { image: none; }
-QComboBox#gecmisOlcum { combobox-popup: 0; }
-QComboBox#gecmisOlcum QAbstractItemView {
-    background: white; border: 1px solid #C9DEDE; border-radius: 8px; padding: 5px; outline: 0;
-    selection-background-color: #DFF4EF; selection-color: #0D5F58;
-}
-QComboBox#gecmisOlcum QAbstractItemView::item { min-height: 29px; padding: 3px 9px; border-radius: 5px; }
-QComboBox#gecmisOlcum QAbstractItemView::item:hover { background: #EDF8F6; color: #172F3C; }
-QComboBox#gecmisOlcum QAbstractItemView::item:selected { background: #DFF4EF; color: #0D5F58; }
+QDateEdit#gecmisTarih::down-arrow { image: none; }
 QCalendarWidget#gecmisTakvim { background: white; }
 QCalendarWidget#gecmisTakvim QWidget#qt_calendar_navigationbar { background: #153D47; }
 QCalendarWidget#gecmisTakvim QToolButton {
